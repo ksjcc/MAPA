@@ -20,7 +20,7 @@ logger = logging.getLogger("siglip-service")
 
 
 MODEL_NAME = os.getenv("SIGLIP_MODEL_NAME", "google/siglip-base-patch16-224")
-MODEL_DIR = Path(os.getenv("SIGLIP_MODEL_DIR", Path(__file__).resolve().parent / "model"))
+MODEL_DIR = Path(os.getenv("SIGLIP_MODEL_DIR", r"D:\models\siglip\base"))
 HOST = os.getenv("SIGLIP_HOST", "0.0.0.0")
 PORT = int(os.getenv("SIGLIP_PORT", "8000"))
 REQUEST_TIMEOUT_SECONDS = int(os.getenv("SIGLIP_REQUEST_TIMEOUT_SECONDS", "15"))

@@ -89,4 +89,9 @@ public interface PictureService extends IService<Picture> {
   CreateOutPaintingTaskResponse createPictureOutPaintingTask(
       CreatePictureOutPaintingTaskRequest createPictureOutPaintingTaskRequest,
       User loginUser);
+
+  /**
+   * 根据图片id继续查询，实现两路召回 + RRF
+   */
+  List<Long> searchIds(String query, int topN);
 }

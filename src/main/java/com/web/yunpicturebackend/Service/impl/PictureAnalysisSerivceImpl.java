@@ -3,6 +3,7 @@ package com.web.yunpicturebackend.Service.impl;
 import java.util.Collections;
 import java.util.List;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import com.web.yunpicturebackend.Service.PictureAnalysisService;
@@ -56,7 +57,8 @@ public class PictureAnalysisSerivceImpl implements PictureAnalysisService {
       """;
 
   private final CoordinatorAgent coordinatorAgent;
-  private final ChatLanguageModel chatLanguageModel;
+  @Qualifier("visionChatModel")
+  private final ChatLanguageModel visionChatLanguageModel;
   private final com.web.yunpicturebackend.Service.PictureService pictureService;
 
   @Override
@@ -80,7 +82,7 @@ public class PictureAnalysisSerivceImpl implements PictureAnalysisService {
       throw new BusinessException(ErrorCode.PARAMS_ERROR, "图片地址不能为空");
     }
     try {
-      ChatResponse response = chatLanguageModel.chat(
+      ChatResponse response = visionChatLanguageModel.chat(
           UserMessage.from(List.of(
               TextContent.from(ANALYSIS_PROMPT),
               ImageContent.from(imageUrl))));

@@ -6,6 +6,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -28,6 +30,7 @@ import com.web.yunpicturebackend.model.enums.PictureReviewStatusEnum;
 import com.web.yunpicturebackend.manager.CosManager;
 import com.web.yunpicturebackend.manager.upload.PictureUploadTemplate;
 import com.web.yunpicturebackend.manager.upload.UrlPictureUpload;
+import com.web.yunpicturebackend.manager.vector.MilvusManager;
 import com.web.yunpicturebackend.manager.vector.VectorAsyncService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -38,6 +41,7 @@ import com.qcloud.cos.model.ciModel.persistence.ImageInfo;
 import com.web.yunpicturebackend.Service.PictureService;
 import com.web.yunpicturebackend.Service.SpaceService;
 import com.web.yunpicturebackend.Service.UserService;
+import com.web.yunpicturebackend.agent.embedding.EmbeddingApi;
 import com.web.yunpicturebackend.api.aliyunai.AliYunAiApi;
 import com.web.yunpicturebackend.api.aliyunai.model.CreateOutPaintingTaskRequest;
 import com.web.yunpicturebackend.api.aliyunai.model.CreateOutPaintingTaskResponse;
@@ -72,12 +76,14 @@ import cn.hutool.core.util.ObjUtil;
 import cn.hutool.core.util.RandomUtil;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.stereotype.Service;
 
 @Service
 @Slf4j
+@RequiredArgsConstructor
 public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture> implements PictureService {
   @Resource
   private PictureUploadTemplate pictureUploadTemplate;
@@ -94,11 +100,17 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture> impl
   @Resource
   private CosManager cosManager;
   @Resource
+  private MilvusManager milvusmanager;
+  @Resource
+  private final EmbeddingApi embeddingApi;
+  @Resource
   private AliYunAiApi aliYunAiApi;
   @Resource
   private VectorAsyncService vectorAsyncService;
   @Resource
   private PictureAnalysisAsyncService pictureAnalysisAsyncService;
+  @Resource
+  private PictureMapper pictureMapper;
 
   @Override
   public List<Picture> searchByKeyWord(String keyword, Long spaceId) {
@@ -121,6 +133,32 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture> impl
     wrapper.last("limit 20");
 
     return this.list(wrapper);
+  }
+
+  private static final int RRF_K = 60;
+
+  @Override
+  public List<Long> searchIds(String query, int topN) {
+    // 路1：视觉语义
+    List<Long> visual = milvusmanager.searchIds(embeddingApi.textEmbedding(query), 50);
+    // 路2：OCR/文本
+    List<Long> text = pictureMapper.searchByFulltext(query, 50);
+    // 融合
+    return rrf(List.of(visual, text), topN);
+  }
+
+  private List<Long> rrf(List<List<Long>> lists, int topN) {
+    Map<Long, Double> score = new HashMap<>();
+    for (List<Long> list : lists) {
+      int rank = 1;
+      for (Long id : new LinkedHashSet<>(list)) { // 去重
+        score.merge(id, 1.0 / (RRF_K + rank), Double::sum);
+        rank++;
+      }
+    }
+    return score.entrySet().stream()
+        .sorted(Map.Entry.<Long, Double>comparingByValue().reversed())
+        .limit(topN).map(Map.Entry::getKey).toList();
   }
 
   @Override

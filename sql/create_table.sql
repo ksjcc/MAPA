@@ -1,5 +1,6 @@
 -- 创建库
 CREATE DATABASE IF NOT EXISTS `yun-picture-db` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
 USE `yun-picture-db`;
 
 -- 用户表
@@ -122,3 +123,17 @@ ALTER TABLE user
 ADD COLUMN vipExpireTime datetime NULL COMMENT '会员过期时间',
 ADD COLUMN vipCode varchar(128) NULL COMMENT '会员兑换码',
 ADD COLUMN vipNumber bigint NULL COMMENT '会员编号';
+
+-- 本地用 local profile，避开 ShardingSphere 分表
+GRANT ALL PRIVILEGES ON `yun-picture-db`.* TO 'ai_test_user' @'%';
+
+USE `yun-picture-db`;
+
+ALTER TABLE picture
+ADD FULLTEXT INDEX ft_search (
+    aiOcrText,
+    aiDescription,
+    name
+)
+WITH
+    PARSER ngram;

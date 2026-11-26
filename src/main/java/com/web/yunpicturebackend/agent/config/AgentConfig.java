@@ -1,5 +1,6 @@
 package com.web.yunpicturebackend.agent.config;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -20,7 +21,7 @@ public class AgentConfig {
 
   @Bean
   public CoordinatorAgent coordinatorAgent(
-      ChatLanguageModel chatLanguageModel,
+      @Qualifier("agentChatModel") ChatLanguageModel chatLanguageModel,
       ChatMemory chatMemory,
       SearchTool searchTool,
       RecommendTool recommendTool,
@@ -37,7 +38,7 @@ public class AgentConfig {
 
   @Bean
   public ArchivePlanner archivePlanner(
-      ChatLanguageModel chatLanguageModel) {
+      @Qualifier("agentChatModel") ChatLanguageModel chatLanguageModel) {
     return AiServices.builder(ArchivePlanner.class)
         .chatLanguageModel(chatLanguageModel)
         .build();
