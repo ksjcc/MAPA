@@ -19,6 +19,8 @@
         Demo project for Spring Boot
     </description>
     <properties>
+        <!-- 编译级别保持 17：Spring Boot 2.7.6 内置 ASM 不支持 Java 21 字节码(65)；
+             构建与运行使用的 JDK 为 21（JAVA_HOME / IDE 项目 SDK），运行时仍可正常加载 17 字节码 -->
         <java.version>
             17
         </java.version>
@@ -32,7 +34,7 @@
             2.7.6
         </spring-boot.version>
         <lombok.version>
-            1.18.34
+            1.18.46
         </lombok.version>
           <langchain4j.version>1.0.0-beta3</langchain4j.version>
     </properties>
@@ -72,12 +74,6 @@
             <artifactId>milvus-sdk-java</artifactId>
             <version>2.4.6</version>
         </dependency>
-        <!-- Spring Boot Starter -->
-        <dependency>
-            <groupId>dev.langchain4j</groupId>
-            <artifactId>langchain4j-spring-boot-starter</artifactId>
-            <version>${langchain4j.version}</version>
-        </dependency>
         <dependency>
             <groupId>
                 org.springframework.boot
@@ -110,7 +106,7 @@
                 lombok
             </artifactId>
             <version>
-                1.18.34
+                ${lombok.version}
             </version>
         </dependency>
         <dependency>
@@ -214,13 +210,13 @@
         </dependency>
         <dependency>
             <groupId>
-                com.qcloud
+                com.aliyun.oss
             </groupId>
             <artifactId>
-                cos_api
+                aliyun-sdk-oss
             </artifactId>
             <version>
-                5.6.227
+                3.17.4
             </version>
         </dependency>
         <dependency>
@@ -332,6 +328,77 @@
     </dependencyManagement>
     <build>
         <plugins>
+            <!-- 固定生命周期插件版本，避免新版 Maven 在离线模式下解析未缓存的默认版本 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-clean-plugin</artifactId>
+                <version>3.2.0</version>
+                <configuration>
+                    <!-- Windows 下文件被短暂占用时自动重试；
+                         后端已在 pre-clean 阶段被停掉，个别文件删不掉时继续构建，下次构建会覆盖 -->
+                    <retryOnError>true</retryOnError>
+                    <failOnError>false</failOnError>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <!-- 构建前自动停掉本项目正在运行的后端，避免 Windows 下 target jar 被占用导致 clean/repackage 失败 -->
+                    <execution>
+                        <id>stop-backend-before-clean</id>
+                        <phase>pre-clean</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <exec executable="powershell.exe" dir="${project.basedir}" failonerror="false">
+                                    <arg value="-NoProfile" />
+                                    <arg value="-ExecutionPolicy" />
+                                    <arg value="Bypass" />
+                                    <arg value="-File" />
+                                    <arg value="scripts/stop-backend.ps1" />
+                                </exec>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>stop-backend-before-package</id>
+                        <phase>prepare-package</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <exec executable="powershell.exe" dir="${project.basedir}" failonerror="false">
+                                    <arg value="-NoProfile" />
+                                    <arg value="-ExecutionPolicy" />
+                                    <arg value="Bypass" />
+                                    <arg value="-File" />
+                                    <arg value="scripts/stop-backend.ps1" />
+                                </exec>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <version>3.3.1</version>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.4.1</version>
+            </plugin>
             <plugin>
                 <groupId>
                     org.apache.maven.plugins
@@ -358,6 +425,14 @@
                     <forceJavacCompilerUse>
                         true
                     </forceJavacCompilerUse>
+                    <!-- JDK 23 起 javac 默认关闭隐式注解处理，必须显式声明 Lombok 处理器 -->
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                            <version>${lombok.version}</version>
+                        </path>
+                    </annotationProcessorPaths>
                 </configuration>
                 <dependencies>
                     <dependency>

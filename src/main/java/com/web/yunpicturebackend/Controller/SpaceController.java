@@ -25,7 +25,9 @@ import com.web.yunpicturebackend.exception.BusinessException;
 import com.web.yunpicturebackend.exception.ErrorCode;
 import com.web.yunpicturebackend.exception.ThrowUtils;
 import com.web.yunpicturebackend.manager.auth.SpaceUserAuthManager;
+import com.web.yunpicturebackend.manager.auth.model.SpaceUserPermissionConstant;
 import com.web.yunpicturebackend.model.dto.space.SpaceAddRequest;
+import com.web.yunpicturebackend.model.dto.space.SpaceEditRequest;
 import com.web.yunpicturebackend.model.dto.space.SpaceLevel;
 import com.web.yunpicturebackend.model.dto.space.SpaceQueryRequest;
 import com.web.yunpicturebackend.model.dto.space.SpaceUpdateRequest;
@@ -37,6 +39,7 @@ import com.web.yunpicturebackend.model.enums.SpaceLevelEnum;
 import com.web.yunpicturebackend.model.vo.SpaceVO;
 import com.web.yunpicturebackend.model.vo.space.analyze.SpaceUserAnalyzeResponse;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import cn.hutool.core.util.StrUtil;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -99,6 +102,49 @@ public class SpaceController {
   }
 
   /**
+   * 编辑空间名称（空间所有者或管理员可用）
+   */
+  @PostMapping("/edit")
+  public BaseResponse<Boolean> editSpace(@RequestBody SpaceEditRequest spaceEditRequest,
+      HttpServletRequest request) {
+    ThrowUtils.throwIf(spaceEditRequest == null || spaceEditRequest.getId() == null
+        || spaceEditRequest.getId() <= 0, ErrorCode.PARAMS_ERROR);
+    ThrowUtils.throwIf(StrUtil.isBlank(spaceEditRequest.getSpaceName()),
+        ErrorCode.PARAMS_ERROR, "空间名称不能为空");
+    Space oldSpace = spaceService.getById(spaceEditRequest.getId());
+    ThrowUtils.throwIf(oldSpace == null, ErrorCode.NOT_FOUND_ERROR);
+    User loginUser = userService.getLoginUser(request);
+    List<String> permissions = spaceUserAuthManager.getPermissionList(oldSpace, loginUser);
+    boolean canEditSpace = oldSpace.getUserId().equals(loginUser.getId())
+        || userService.isAdmin(loginUser)
+        || permissions.contains(SpaceUserPermissionConstant.SPACE_EDIT);
+    ThrowUtils.throwIf(!canEditSpace, ErrorCode.NO_AUTH_ERROR);
+    Space update = new Space();
+    update.setId(oldSpace.getId());
+    update.setSpaceName(spaceEditRequest.getSpaceName().trim());
+    spaceService.validSpace(update, false);
+    boolean result = spaceService.updateById(update);
+    ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "更新空间失败");
+    return ResultUtils.success(true);
+  }
+
+  /**
+   * 分页获取当前用户的空间列表（封装类）
+   */
+  @PostMapping("/list/page/vo")
+  public BaseResponse<Page<SpaceVO>> listSpaceVOByPage(
+      @RequestBody SpaceQueryRequest spaceQueryRequest, HttpServletRequest request) {
+    ThrowUtils.throwIf(spaceQueryRequest == null, ErrorCode.PARAMS_ERROR);
+    User loginUser = userService.getLoginUser(request);
+    spaceQueryRequest.setUserId(loginUser.getId());
+    long current = spaceQueryRequest.getCurrent();
+    long size = spaceQueryRequest.getPageSize();
+    Page<Space> spacePage = spaceService.page(new Page<>(current, size),
+        spaceService.getQueryWrapper(spaceQueryRequest));
+    return ResultUtils.success(spaceService.getSpaceVOPage(spacePage, request));
+  }
+
+  /**
    * 分页获取空间列表（仅管理员可用）
    */
   @PostMapping("/list/page")
@@ -112,6 +158,7 @@ public class SpaceController {
     return ResultUtils.success(spacePage);
   }
 
+  @PostMapping("/delete")
   public BaseResponse<Boolean> deleteSpace(@RequestBody DeleteRequest deleteRequest, HttpServletRequest request) {
     if (deleteRequest == null || deleteRequest.getId() <= 0) {
       throw new BusinessException(ErrorCode.PARAMS_ERROR);

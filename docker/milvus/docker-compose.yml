@@ -1,0 +1,74 @@
+# Milvus 2.4.6 standalone —— 与 pom.xml 里的 milvus-sdk-java 2.4.6 对齐
+#
+# 启动： docker compose up -d
+# 状态： docker compose ps
+# 日志： docker compose logs -f standalone
+# 停止： docker compose stop
+# 清理： docker compose down          （数据保留在 ./volumes）
+# 彻底清： docker compose down -v 然后删掉 ./volumes
+#
+# 内存占用约 2 GB（etcd ~100MB + minio ~150MB + milvus ~1.5GB）
+#
+# 注意：minio/minio 官方镜像已从 Docker Hub 下架（404），这里改用社区维护的
+#       pgsty/minio，它是官方镜像的直译重建，环境变量和启动命令完全一致。
+#       备选：bitnamilegacy/minio（但环境变量和目录权限约定不同，改动更大）
+
+services:
+  etcd:
+    container_name: milvus-etcd
+    image: quay.io/coreos/etcd:v3.5.5
+    environment:
+      - ETCD_AUTO_COMPACTION_MODE=revision
+      - ETCD_AUTO_COMPACTION_RETENTION=1000
+      - ETCD_QUOTA_BACKEND_BYTES=4294967296
+      - ETCD_SNAPSHOT_COUNT=50000
+    volumes:
+      - ./volumes/etcd:/etcd
+    command: etcd -advertise-client-urls=http://127.0.0.1:2379 -listen-client-urls http://0.0.0.0:2379 --data-dir /etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  minio:
+    container_name: milvus-minio
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    environment:
+      # 新版 MinIO 用 ROOT_USER / ROOT_PASSWORD，ACCESS_KEY / SECRET_KEY 已废弃
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9001:9001"   # 控制台（可选）：http://localhost:9001
+      - "9000:9000"   # S3 API，Milvus 连这个
+    volumes:
+      - ./volumes/minio:/minio_data
+    command: minio server /minio_data --console-address ":9001"
+    # 不加 healthcheck：该镜像内不一定有 curl，会误报 unhealthy。
+    # Milvus 是等 minio 端口而不是等 healthy，不影响启动。
+
+  standalone:
+    container_name: milvus-standalone
+    image: milvusdb/milvus:v2.4.6
+    command: ["milvus", "run", "standalone"]
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_ACCESS_KEY_ID: minioadmin
+      MINIO_SECRET_ACCESS_KEY: minioadmin
+    volumes:
+      - ./volumes/milvus:/var/lib/milvus
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      start_period: 90s
+      timeout: 20s
+      retries: 3
+    ports:
+      - "19530:19530"   # Java SDK / pymilvus 连这个
+      - "9091:9091"     # 健康检查
+    depends_on:
+      - etcd
+      - minio

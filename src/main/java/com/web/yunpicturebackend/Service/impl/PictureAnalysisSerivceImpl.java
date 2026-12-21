@@ -1,9 +1,11 @@
 package com.web.yunpicturebackend.Service.impl;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
 import com.web.yunpicturebackend.Service.PictureAnalysisService;
@@ -27,7 +29,6 @@ import lombok.extern.slf4j.Slf4j;
 
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class PictureAnalysisSerivceImpl implements PictureAnalysisService {
   private static final String ANALYSIS_PROMPT = """
       请分析这张图片，并严格返回 JSON 对象，不要输出 Markdown，不要补充解释。
@@ -57,9 +58,17 @@ public class PictureAnalysisSerivceImpl implements PictureAnalysisService {
       """;
 
   private final CoordinatorAgent coordinatorAgent;
-  @Qualifier("visionChatModel")
   private final ChatLanguageModel visionChatLanguageModel;
   private final com.web.yunpicturebackend.Service.PictureService pictureService;
+
+  public PictureAnalysisSerivceImpl(
+      @Lazy CoordinatorAgent coordinatorAgent,
+      @Qualifier("visionChatModel") ChatLanguageModel visionChatLanguageModel,
+      @Lazy com.web.yunpicturebackend.Service.PictureService pictureService) {
+    this.coordinatorAgent = coordinatorAgent;
+    this.visionChatLanguageModel = visionChatLanguageModel;
+    this.pictureService = pictureService;
+  }
 
   @Override
   public AnalysisResult analysis(String imageUrl) {
@@ -107,13 +116,61 @@ public class PictureAnalysisSerivceImpl implements PictureAnalysisService {
     AnalysisResult result = analyzePictureDirect(picture.getUrl());
     Picture update = new Picture();
     update.setId(pictureId);
-    update.setAiDescription(StrUtil.blankToDefault(result.getDescription(), ""));
-    update.setAiScene(StrUtil.blankToDefault(result.getScene(), ""));
-    update.setAiTheme(StrUtil.blankToDefault(result.getTheme(), ""));
-    update.setAiTags(JSONUtil.toJsonStr(result.getTags() == null ? Collections.emptyList() : result.getTags()));
-    update.setAiColors(JSONUtil.toJsonStr(result.getColors() == null ? Collections.emptyList() : result.getColors()));
-    update.setAiOcrText(StrUtil.blankToDefault(result.getOcrText(), ""));
+    update.setAiDescription(StrUtil.sub(StrUtil.blankToDefault(result.getDescription(), ""), 0, 1024));
+    update.setAiScene(StrUtil.sub(StrUtil.blankToDefault(result.getScene(), ""), 0, 255));
+    update.setAiTheme(StrUtil.sub(StrUtil.blankToDefault(result.getTheme(), ""), 0, 255));
+    update.setAiTags(buildJsonArray(result.getTags(), 1024));
+    update.setAiColors(buildJsonArray(result.getColors(), 512));
+    update.setAiOcrText(StrUtil.sub(StrUtil.blankToDefault(result.getOcrText(), ""), 0, 2048));
+    // 自动回填简介和标签：仅在用户尚未填写时写入，避免覆盖用户手工编辑的内容
+    if (StrUtil.isBlank(picture.getIntroduction()) && StrUtil.isNotBlank(result.getDescription())) {
+      update.setIntroduction(StrUtil.sub(result.getDescription(), 0, 512));
+    }
+    if (isEmptyTags(picture.getTags()) && hasNonBlankTag(result.getTags())) {
+      update.setTags(buildJsonArray(result.getTags(), 512));
+    }
     pictureService.updateById(update);
+  }
+
+  private boolean isEmptyTags(String tags) {
+    if (StrUtil.isBlank(tags)) {
+      return true;
+    }
+    try {
+      return JSONUtil.parseArray(tags).isEmpty();
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  private boolean hasNonBlankTag(List<String> tags) {
+    return tags != null && tags.stream().anyMatch(StrUtil::isNotBlank);
+  }
+
+  /**
+   * 生成不超过指定长度的 JSON 数组字符串（tags 列为 varchar(512)，需要保证截断后仍是合法 JSON）
+   */
+  private String buildJsonArray(List<String> values, int maxLength) {
+    if (values == null || values.isEmpty()) {
+      return "[]";
+    }
+    List<String> cleaned = values.stream()
+        .filter(StrUtil::isNotBlank)
+        .map(value -> StrUtil.sub(value.trim(), 0, 64))
+        .distinct()
+        .collect(java.util.stream.Collectors.toList());
+    if (cleaned.isEmpty()) {
+      return "[]";
+    }
+    List<String> result = new ArrayList<>(cleaned);
+    while (!result.isEmpty()) {
+      String json = JSONUtil.toJsonStr(result);
+      if (json.length() <= maxLength) {
+        return json;
+      }
+      result.remove(result.size() - 1);
+    }
+    return "[]";
   }
 
   private AnalysisResult buildAnalysisResult(String content) {

@@ -3,6 +3,7 @@ package com.web.yunpicturebackend.Service.impl;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collector;
 import java.util.stream.Collectors;
@@ -16,6 +17,7 @@ import com.web.yunpicturebackend.Service.UserService;
 import com.web.yunpicturebackend.exception.BusinessException;
 import com.web.yunpicturebackend.exception.ErrorCode;
 import com.web.yunpicturebackend.exception.ThrowUtils;
+import com.web.yunpicturebackend.manager.auth.SpaceUserAuthManager;
 
 import org.springframework.beans.BeanUtils;
 import org.springframework.context.annotation.Lazy; // 添加此行
@@ -30,6 +32,7 @@ import com.web.yunpicturebackend.model.entity.Space;
 import com.web.yunpicturebackend.model.entity.SpaceUser;
 import com.web.yunpicturebackend.model.entity.User;
 import com.web.yunpicturebackend.model.enums.SpaceRoleEnum;
+import com.web.yunpicturebackend.model.enums.SpaceTypeEnum;
 import com.web.yunpicturebackend.model.vo.SpaceUserVO;
 import com.web.yunpicturebackend.model.vo.SpaceVO;
 import com.web.yunpicturebackend.model.vo.UserVO;
@@ -51,13 +54,25 @@ public class SpaceUserServiceImpl extends ServiceImpl<SpaceUserMapper, SpaceUser
   @Lazy // 添加此行
   @Resource
   private SpaceService spaceService;
+  @Lazy
+  @Resource
+  private SpaceUserAuthManager spaceUserAuthManager;
 
   @Override
   public long addSpaceUser(SpaceUserAddRequest spaceUserAddRequest) {
     ThrowUtils.throwIf(spaceUserAddRequest == null, ErrorCode.PARAMS_ERROR);
     SpaceUser spaceUser = new SpaceUser();
     BeanUtils.copyProperties(spaceUserAddRequest, spaceUser);
+    // 未指定角色时默认按浏览者添加
+    if (StrUtil.isBlank(spaceUser.getSpaceRole())) {
+      spaceUser.setSpaceRole(SpaceRoleEnum.VIEWER.getValue());
+    }
     validSpaceUser(spaceUser, true);
+    SpaceUser existSpaceUser = this.lambdaQuery()
+        .eq(SpaceUser::getSpaceId, spaceUser.getSpaceId())
+        .eq(SpaceUser::getUserId, spaceUser.getUserId())
+        .one();
+    ThrowUtils.throwIf(existSpaceUser != null, ErrorCode.PARAMS_ERROR, "该用户已是空间成员");
     boolean result = this.save(spaceUser);
     ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR);
     return spaceUser.getId();
@@ -74,11 +89,12 @@ public class SpaceUserServiceImpl extends ServiceImpl<SpaceUserMapper, SpaceUser
       ThrowUtils.throwIf(user == null, ErrorCode.NOT_FOUND_ERROR);
       Space space = spaceService.getById(spaceId);
       ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR);
+      ThrowUtils.throwIf(!Objects.equals(space.getSpaceType(), SpaceTypeEnum.TEAM.getValue()),
+          ErrorCode.PARAMS_ERROR, "仅团队空间支持成员管理");
     }
     // 校验空间角色是否存在
     String spaceRole = spaceUser.getSpaceRole();
-    SpaceRoleEnum spaceRoleEnum = SpaceRoleEnum.getEnumByValue(spaceRole);
-    if (spaceRoleEnum != null && spaceRoleEnum == null) {
+    if (StrUtil.isNotBlank(spaceRole) && SpaceRoleEnum.getEnumByValue(spaceRole) == null) {
       throw new BusinessException(ErrorCode.PARAMS_ERROR, "空间角色不存在");
     }
   }
@@ -98,6 +114,9 @@ public class SpaceUserServiceImpl extends ServiceImpl<SpaceUserMapper, SpaceUser
     if (spaceId != null && spaceId > 0) {
       Space space = spaceService.getById(spaceId);
       SpaceVO spaceVO = spaceService.getSpaceVO(space, request);
+      if (spaceVO != null) {
+        spaceVO.setPermissionList(spaceUserAuthManager.getPermissionsByRole(spaceUser.getSpaceRole()));
+      }
       spaceUserVO.setSpace(spaceVO);
     }
     return spaceUserVO;
@@ -132,7 +151,12 @@ public class SpaceUserServiceImpl extends ServiceImpl<SpaceUserMapper, SpaceUser
       if (spaceIdSpaceListMap.containsKey(spaceId)) {
         space = spaceIdSpaceListMap.get(spaceId).get(0);
       }
-      spaceUserVO.setSpace(SpaceVO.objToVo(space));
+      SpaceVO spaceVO = SpaceVO.objToVo(space);
+      if (spaceVO != null) {
+        // 让前端可以直接根据当前成员角色对应的权限码判断可执行的操作
+        spaceVO.setPermissionList(spaceUserAuthManager.getPermissionsByRole(spaceUserVO.getSpaceRole()));
+      }
+      spaceUserVO.setSpace(spaceVO);
     });
     return spaceUserVOList;
   }
@@ -153,5 +177,38 @@ public class SpaceUserServiceImpl extends ServiceImpl<SpaceUserMapper, SpaceUser
     queryWrapper.eq(ObjUtil.isNotEmpty(userId), "userId", userId);
     queryWrapper.eq(ObjUtil.isNotEmpty(spaceRole), "spaceRole", spaceRole);
     return queryWrapper;
+  }
+
+  @Override
+  public Long joinSpace(String inviteCode, User loginUser) {
+    ThrowUtils.throwIf(StrUtil.isBlank(inviteCode), ErrorCode.PARAMS_ERROR, "邀请码不能为空");
+    ThrowUtils.throwIf(loginUser == null || loginUser.getId() == null, ErrorCode.NO_AUTH_ERROR);
+    String code = inviteCode.trim().toUpperCase();
+    Space space = spaceService.lambdaQuery()
+        .eq(Space::getInviteCode, code)
+        .one();
+    ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "邀请码无效或已失效");
+    ThrowUtils.throwIf(!Objects.equals(space.getSpaceType(), SpaceTypeEnum.TEAM.getValue()),
+        ErrorCode.PARAMS_ERROR, "仅团队空间支持邀请码加入");
+    Long spaceId = space.getId();
+    Long userId = loginUser.getId();
+    // 同一空间的加入操作加锁，避免并发下产生重复成员记录（数据库也有唯一索引兜底）
+    synchronized (String.valueOf(spaceId).intern()) {
+      SpaceUser existSpaceUser = this.lambdaQuery()
+          .eq(SpaceUser::getSpaceId, spaceId)
+          .eq(SpaceUser::getUserId, userId)
+          .one();
+      if (existSpaceUser != null) {
+        throw new BusinessException(ErrorCode.PARAMS_ERROR, "你已经是该空间成员");
+      }
+      SpaceUser spaceUser = new SpaceUser();
+      spaceUser.setSpaceId(spaceId);
+      spaceUser.setUserId(userId);
+      // 通过邀请码加入默认是浏览者，空间管理员可在成员管理中调整角色
+      spaceUser.setSpaceRole(SpaceRoleEnum.VIEWER.getValue());
+      boolean result = this.save(spaceUser);
+      ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "加入空间失败");
+    }
+    return spaceId;
   }
 }

@@ -2,6 +2,7 @@ package com.web.yunpicturebackend.Service.impl;
 
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjUtil;
+import cn.hutool.core.util.RandomUtil;
 import cn.hutool.core.util.StrUtil;
 import lombok.extern.slf4j.Slf4j;
 
@@ -86,18 +87,14 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space> implements
         if (SpaceLevelEnum.COMMON.getValue() != space.getSpaceLevel() && !userService.isAdmin(loginUser)) {
             throw new BusinessException(ErrorCode.NO_AUTH_ERROR, "无权限创建指定级别的空间");
         }
-        // 4. 控制同一用户只能创建一个私有空间、以及一个团队空间
+        // 4. 允许同一用户创建多个私人 / 团队子空间（我的空间仓库）
         String lock = String.valueOf(userId).intern();
         synchronized (lock) {
+            // 团队空间创建时生成邀请码，创建后即可分享给成员
+            if (SpaceTypeEnum.TEAM.getValue() == space.getSpaceType()) {
+                space.setInviteCode(this.generateUniqueInviteCode());
+            }
             Long newSpaceId = transactionTemplate.execute(status -> {
-                // 判断是否已有空间
-                boolean exists = this.lambdaQuery()
-                        .eq(Space::getUserId, userId)
-                        .eq(Space::getSpaceType, space.getSpaceType())
-                        .exists();
-                // 如果已有空间，就不能再创建
-                ThrowUtils.throwIf(exists, ErrorCode.OPERATION_ERROR, "每个用户每类空间只能创建一个");
-                // 创建
                 boolean result = this.save(space);
                 ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "保存空间到数据库失败");
                 // 创建成功后，如果是团队空间，关联新增团队成员记录
@@ -243,5 +240,66 @@ public class SpaceServiceImpl extends ServiceImpl<SpaceMapper, Space> implements
         if (!space.getUserId().equals(loginUser.getId()) && !userService.isAdmin(loginUser)) {
             throw new BusinessException(ErrorCode.NO_AUTH_ERROR);
         }
+    }
+
+    @Override
+    public String getOrCreateInviteCode(Long spaceId) {
+        ThrowUtils.throwIf(spaceId == null || spaceId <= 0, ErrorCode.PARAMS_ERROR);
+        Space space = this.getById(spaceId);
+        ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR);
+        ThrowUtils.throwIf(!Objects.equals(SpaceTypeEnum.TEAM.getValue(), space.getSpaceType()),
+                ErrorCode.PARAMS_ERROR, "仅团队空间支持邀请码");
+        if (StrUtil.isNotBlank(space.getInviteCode())) {
+            return space.getInviteCode();
+        }
+        synchronized (String.valueOf(spaceId).intern()) {
+            space = this.getById(spaceId);
+            if (space == null) {
+                throw new BusinessException(ErrorCode.NOT_FOUND_ERROR);
+            }
+            if (StrUtil.isNotBlank(space.getInviteCode())) {
+                return space.getInviteCode();
+            }
+            String inviteCode = this.generateUniqueInviteCode();
+            Space update = new Space();
+            update.setId(spaceId);
+            update.setInviteCode(inviteCode);
+            boolean result = this.updateById(update);
+            ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "生成邀请码失败");
+            return inviteCode;
+        }
+    }
+
+    @Override
+    public String resetInviteCode(Long spaceId) {
+        ThrowUtils.throwIf(spaceId == null || spaceId <= 0, ErrorCode.PARAMS_ERROR);
+        Space space = this.getById(spaceId);
+        ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR);
+        ThrowUtils.throwIf(!Objects.equals(SpaceTypeEnum.TEAM.getValue(), space.getSpaceType()),
+                ErrorCode.PARAMS_ERROR, "仅团队空间支持邀请码");
+        synchronized (String.valueOf(spaceId).intern()) {
+            String inviteCode = this.generateUniqueInviteCode();
+            Space update = new Space();
+            update.setId(spaceId);
+            update.setInviteCode(inviteCode);
+            boolean result = this.updateById(update);
+            ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR, "重置邀请码失败");
+            return inviteCode;
+        }
+    }
+
+    /**
+     * 生成唯一邀请码（去掉容易混淆的 0/O/1/I）
+     */
+    private String generateUniqueInviteCode() {
+        String chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        for (int i = 0; i < 10; i++) {
+            String inviteCode = RandomUtil.randomString(chars, 8);
+            long count = this.lambdaQuery().eq(Space::getInviteCode, inviteCode).count();
+            if (count == 0) {
+                return inviteCode;
+            }
+        }
+        throw new BusinessException(ErrorCode.OPERATION_ERROR, "生成邀请码失败，请稍后重试");
     }
 }

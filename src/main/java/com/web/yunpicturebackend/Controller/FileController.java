@@ -16,17 +16,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
-import com.qcloud.cos.utils.IOUtils;
-
-import com.qcloud.cos.model.COSObject;
-import com.qcloud.cos.model.COSObjectInputStream;
+import com.aliyun.oss.model.OSSObject;
 import com.web.yunpicturebackend.annotation.AuthCheck;
 import com.web.yunpicturebackend.common.BaseResponse;
 import com.web.yunpicturebackend.common.ResultUtils;
 import com.web.yunpicturebackend.constant.UserConstant;
 import com.web.yunpicturebackend.exception.BusinessException;
 import com.web.yunpicturebackend.exception.ErrorCode;
-import com.web.yunpicturebackend.manager.CosManager;
+import com.web.yunpicturebackend.manager.OssManager;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -39,11 +36,11 @@ import lombok.extern.slf4j.Slf4j;
 @Tag(name = "文件", description = "文件上传与下载接口")
 public class FileController {
   @Resource
-  private CosManager cosManager;
+  private OssManager ossManager;
 
   // @AuthCheck(mustRole = UserConstant.ADMIN_ROLE)
   @PostMapping(value = "/test/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-  @Operation(summary = "测试上传文件", description = "上传文件到 COS 并返回路径")
+  @Operation(summary = "测试上传文件", description = "上传文件到 OSS 并返回路径")
   public BaseResponse<String> testuploadFile(
       @Parameter(description = "要上传的文件", required = true) @RequestParam("file") MultipartFile multipartFile) {
     if (multipartFile == null || multipartFile.isEmpty()) {
@@ -62,7 +59,7 @@ public class FileController {
       }
       file = File.createTempFile("upload-", suffix);
       multipartFile.transferTo(file);
-      cosManager.putObject(filepath, file);
+      ossManager.putObject(filepath, file);
       return ResultUtils.success(filepath);
     } catch (Exception e) {
       log.error("testuploadFile error", e);
@@ -86,14 +83,13 @@ public class FileController {
    */
   // @AuthCheck(mustRole = UserConstant.ADMIN_ROLE)
   @GetMapping("/test/download")
-  @Operation(summary = "测试下载文件", description = "从 COS 下载文件并返回二进制流")
+  @Operation(summary = "测试下载文件", description = "从 OSS 下载文件并返回二进制流")
   public void testDownloadFile(@Parameter(description = "文件路径", required = true) String filepath,
       HttpServletResponse response) throws IOException {
-    COSObjectInputStream cosobjectInput = null;
+    OSSObject ossObject = null;
     try {
-      COSObject cosobject = cosManager.getObject(filepath);
-      cosobjectInput = cosobject.getObjectContent();
-      byte[] bytes = IOUtils.toByteArray(cosobjectInput);
+      ossObject = ossManager.getObject(filepath);
+      byte[] bytes = ossObject.getObjectContent().readAllBytes();
       // 设置响应头
       response.setContentType("application/octet-stream");
       response.setHeader("Content-Disposition", "attachment; filename=" + filepath);
@@ -104,8 +100,8 @@ public class FileController {
       throw new BusinessException(ErrorCode.SYSTEM_ERROR, "下载文件失败");
     } finally {
       // 释放流
-      if (cosobjectInput != null) {
-        cosobjectInput.close();
+      if (ossObject != null) {
+        ossObject.close();
       }
     }
   }

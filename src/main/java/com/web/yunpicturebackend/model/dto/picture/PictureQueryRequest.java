@@ -176,6 +176,41 @@ public class PictureQueryRequest extends PageRequest implements Serializable {
   }
 
   /**
+   * 分类目录 id
+   */
+  private Long folderId;
+
+  public Long getFolderId() {
+    return folderId;
+  }
+
+  /**
+   * 分类目录 id 列表（支持按当前目录及其子目录范围查询）
+   */
+  private List<Long> folderIds;
+
+  public List<Long> getFolderIds() {
+    return folderIds;
+  }
+
+  public void setFolderIds(List<Long> folderIds) {
+    this.folderIds = folderIds;
+  }
+
+  /**
+   * 是否只查询根目录（folderId 为空）的图片
+   */
+  private boolean nullFolderId;
+
+  public boolean isNullFolderId() {
+    return nullFolderId;
+  }
+
+  public void setNullFolderId(boolean nullFolderId) {
+    this.nullFolderId = nullFolderId;
+  }
+
+  /**
    * 是否只查询 spaceId 为 null 的数据
    */
   private boolean nullSpaceId;

@@ -6,11 +6,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 
-import javax.annotation.PostConstruct;
 import javax.annotation.PreDestroy;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import com.web.yunpicturebackend.config.MilvusConfig;
 import com.web.yunpicturebackend.config.MilvusProperties;
 import com.web.yunpicturebackend.exception.BusinessException;
 import com.web.yunpicturebackend.exception.ErrorCode;
@@ -39,32 +40,83 @@ import io.milvus.param.dml.SearchParam;
 import io.milvus.param.index.CreateIndexParam;
 import io.milvus.param.index.DescribeIndexParam;
 import io.milvus.response.SearchResultsWrapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Component
 @Slf4j
-@RequiredArgsConstructor
 public class MilvusManager {
-
-  private final MilvusServiceClient client;
 
   private final MilvusProperties milvusProperties;
 
-  @PostConstruct
-  public void init() {
-    if (Boolean.TRUE.equals(milvusProperties.getAutoCreateCollection())) {
-      createCollectionIfNotExists();
+  /**
+   * 懒加载客户端：启动阶段不连接 Milvus，首次真正访问向量能力时才建立连接。
+   */
+  private volatile MilvusServiceClient client;
+
+  private volatile boolean collectionInitialized;
+
+  @Autowired
+  public MilvusManager(MilvusProperties milvusProperties) {
+    this.milvusProperties = milvusProperties;
+  }
+
+  /**
+   * 兼容直接传入客户端的构造方式（测试/手动装配），此时不再懒加载。
+   */
+  public MilvusManager(MilvusServiceClient client, MilvusProperties milvusProperties) {
+    this.milvusProperties = milvusProperties;
+    this.client = client;
+    this.collectionInitialized = true;
+  }
+
+  private MilvusServiceClient client() {
+    MilvusServiceClient current = this.client;
+    if (current != null) {
+      return current;
     }
-    if (Boolean.TRUE.equals(milvusProperties.getAutoLoadCollection()) && hasCollection()) {
-      loadCollection();
+    synchronized (this) {
+      if (this.client == null) {
+        try {
+          this.client = MilvusConfig.createClient(milvusProperties);
+        } catch (Exception e) {
+          throw new BusinessException(ErrorCode.OPERATION_ERROR,
+              "Milvus 服务不可用，请确认 Milvus 已启动（" + milvusProperties.getHost() + ":"
+                  + milvusProperties.getPort() + "）: " + e.getMessage());
+        }
+      }
+      return this.client;
+    }
+  }
+
+  /**
+   * 首次使用向量能力时再自动建 Collection / 加载，避免 Milvus 未启动时阻断应用启动。
+   */
+  private void ensureCollectionInitialized() {
+    if (collectionInitialized) {
+      return;
+    }
+    synchronized (this) {
+      if (collectionInitialized) {
+        return;
+      }
+      if (Boolean.TRUE.equals(milvusProperties.getAutoCreateCollection())) {
+        createCollectionIfNotExists();
+      }
+      if (Boolean.TRUE.equals(milvusProperties.getAutoLoadCollection()) && hasCollection()) {
+        loadCollection();
+      }
+      collectionInitialized = true;
     }
   }
 
   @PreDestroy
   public void destroy() {
+    MilvusServiceClient current = this.client;
+    if (current == null) {
+      return;
+    }
     try {
-      client.close(5L);
+      current.close(5L);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       log.warn("Close Milvus client interrupted", e);
@@ -75,7 +127,7 @@ public class MilvusManager {
     HasCollectionParam.Builder builder = HasCollectionParam.newBuilder()
         .withCollectionName(milvusProperties.getCollectionName());
     fillDatabase(builder);
-    R<Boolean> response = client.hasCollection(builder.build());
+    R<Boolean> response = client().hasCollection(builder.build());
     return getDataOrThrow(response, "检查 Milvus Collection 失败");
   }
 
@@ -131,6 +183,8 @@ public class MilvusManager {
       vectors.add(pictureVector.getVector());
     }
 
+    ensureCollectionInitialized();
+
     InsertParam.Builder builder = InsertParam.newBuilder()
         .withCollectionName(milvusProperties.getCollectionName())
         .withFields(List.of(
@@ -168,6 +222,7 @@ public class MilvusManager {
       throw new BusinessException(ErrorCode.PARAMS_ERROR, "topK 必须大于 0");
     }
 
+    ensureCollectionInitialized();
     loadCollection();
 
     SearchParam.Builder builder = SearchParam.newBuilder()
@@ -194,6 +249,8 @@ public class MilvusManager {
     String expr = milvusProperties.getPrimaryFieldName() + " in [" + pictureIds.stream()
         .map(String::valueOf)
         .collect(Collectors.joining(",")) + "]";
+
+    ensureCollectionInitialized();
 
     DeleteParam.Builder builder = DeleteParam.newBuilder()
         .withCollectionName(milvusProperties.getCollectionName())
@@ -231,7 +288,7 @@ public class MilvusManager {
         .withCollectionName(milvusProperties.getCollectionName())
         .withSyncLoad(true)
         .withSyncLoadWaitingInterval(milvusProperties.getSyncLoadIntervalMs())
-        .withSyncLoadWaitingTimeout(milvusProperties.getSyncLoadTimeoutMs());
+        .withSyncLoadWaitingTimeout(milvusProperties.getSyncLoadTimeoutMs() / 1000L);
     fillDatabase(builder);
     executeOrThrow(client.loadCollection(builder.build()), "加载 Milvus Collection 失败");
   }
@@ -257,7 +314,7 @@ public class MilvusManager {
         .withFieldName(milvusProperties.getVectorFieldName())
         .withIndexName(milvusProperties.getIndexName());
     fillDatabase(builder);
-    R<DescribeIndexResponse> response = client.describeIndex(builder.build());
+    R<DescribeIndexResponse> response = client().describeIndex(builder.build());
     if (isSuccess(response)) {
       DescribeIndexResponse describeIndexResponse = response.getData();
       return describeIndexResponse != null && describeIndexResponse.getIndexDescriptionsCount() > 0;
@@ -270,7 +327,7 @@ public class MilvusManager {
         .addCollectionName(milvusProperties.getCollectionName())
         .withSyncFlush(true)
         .withSyncFlushWaitingInterval(milvusProperties.getSyncFlushIntervalMs())
-        .withSyncFlushWaitingTimeout(milvusProperties.getSyncFlushTimeoutMs());
+        .withSyncFlushWaitingTimeout(milvusProperties.getSyncFlushTimeoutMs() / 1000L);
     fillDatabase(builder);
     executeOrThrow(client.flush(builder.build()), "刷新 Milvus Collection 失败");
   }

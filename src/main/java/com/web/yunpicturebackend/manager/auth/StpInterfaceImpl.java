@@ -98,7 +98,7 @@ public class StpInterfaceImpl implements StpInterface {
       if (loginSpaceUser == null) {
         return new ArrayList<>();
       }
-      return spaceUserAuthManager.getPermissionsByRole(spaceUserService.getById(spaceUserId).getSpaceRole());
+      return spaceUserAuthManager.getPermissionsByRole(loginSpaceUser.getSpaceRole());
     }
     Long spaceId = authContext.getSpaceId();
     if (spaceId == null) {
@@ -162,8 +162,10 @@ public class StpInterfaceImpl implements StpInterface {
         .getRequest();
     String contentType = request.getHeader(Header.CONTENT_TYPE.getValue());
     SpaceUserAuthContext authRequest;
-    // 获取请求参数
-    if (ContentType.JSON.getValue().equals(contentType)) {
+    // 获取请求参数（兼容 application/json;charset=UTF-8 等带参数的 Content-Type）
+    boolean isJson = contentType != null
+        && contentType.toLowerCase().contains(ContentType.JSON.getValue());
+    if (isJson) {
       String body = ServletUtil.getBody(request);
       authRequest = JSONUtil.toBean(body, SpaceUserAuthContext.class);
     } else {
@@ -175,8 +177,12 @@ public class StpInterfaceImpl implements StpInterface {
     if (ObjUtil.isNotNull(id)) {
       // 获取到请求路径的业务前缀，/api/picture/aaa?a=1
       String requestURI = request.getRequestURI();
-      // 先替换掉上下文，剩下的就是前缀
-      String partURI = requestURI.replace(contextPath + "/", "");
+      String partURI = requestURI;
+      // 先去掉上下文路径（context-path 为空时不能直接 replace("/", "")，否则会把所有斜杠都删掉）
+      if (StrUtil.isNotBlank(contextPath)) {
+        partURI = StrUtil.removePrefix(partURI, contextPath);
+      }
+      partURI = StrUtil.removePrefix(partURI, "/");
       // 获取前缀的第一个斜杠前的字符串
       String moduleName = StrUtil.subBefore(partURI, "/", false);
       switch (moduleName) {

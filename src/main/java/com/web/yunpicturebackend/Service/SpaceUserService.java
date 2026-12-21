@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import com.web.yunpicturebackend.model.dto.spaceuser.SpaceUserAddRequest;
 import com.web.yunpicturebackend.model.dto.spaceuser.SpaceUserQueryRequest;
 import com.web.yunpicturebackend.model.entity.SpaceUser;
+import com.web.yunpicturebackend.model.entity.User;
 import com.web.yunpicturebackend.model.vo.SpaceUserVO;
 
 public interface SpaceUserService extends IService<SpaceUser> {
@@ -52,4 +53,13 @@ public interface SpaceUserService extends IService<SpaceUser> {
    * @return
    */
   QueryWrapper<SpaceUser> getQueryWrapper(SpaceUserQueryRequest spaceUserQueryRequest);
+
+  /**
+   * 通过邀请码加入团队空间
+   *
+   * @param inviteCode 邀请码
+   * @param loginUser  当前登录用户
+   * @return 加入的空间 id
+   */
+  Long joinSpace(String inviteCode, User loginUser);
 }

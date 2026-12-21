@@ -43,3 +43,7 @@ yu-picture-frontend/dist/
 ### Python cache ###
 __pycache__/
 *.pyc
+.tmp-build/
+
+### Local private config (real OSS / API keys) ###
+/config/

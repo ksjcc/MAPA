@@ -66,6 +66,11 @@ public class Space implements Serializable {
   }
 
   /**
+   * 团队空间邀请码（私有空间为空）
+   */
+  private String inviteCode;
+
+  /**
    * 空间图片的最大总大小
    */
   private Long maxSize;

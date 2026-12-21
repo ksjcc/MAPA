@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import com.web.yunpicturebackend.Service.PictureRecommendService;
@@ -28,12 +29,10 @@ import cn.hutool.json.JSONUtil;
 import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatLanguageModel;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class PictureRecommendServiceImpl implements PictureRecommendService {
   private static final int RECALL_TOP_K = 20;
   private static final int RECOMMEND_LIMIT = 10;
@@ -77,6 +76,17 @@ public class PictureRecommendServiceImpl implements PictureRecommendService {
   private final EmbeddingApi embeddingApi;
   private final MilvusManager milvusManager;
   private final PictureService pictureService;
+
+  public PictureRecommendServiceImpl(
+      @Qualifier("agentChatModel") ChatLanguageModel chatLanguageModel,
+      EmbeddingApi embeddingApi,
+      MilvusManager milvusManager,
+      PictureService pictureService) {
+    this.chatLanguageModel = chatLanguageModel;
+    this.embeddingApi = embeddingApi;
+    this.milvusManager = milvusManager;
+    this.pictureService = pictureService;
+  }
 
   @Override
   public List<String> recommend(String query) {

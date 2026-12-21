@@ -11,6 +11,21 @@ public interface SpaceUserPermissionConstant {
   String SPACE_USER_MANAGE = "spaceUser:manage";
 
   /**
+   * 编辑空间信息权限（如重命名空间）
+   */
+  String SPACE_EDIT = "space:edit";
+
+  /**
+   * 查看空间分析权限
+   */
+  String SPACE_ANALYZE = "space:analyze";
+
+  /**
+   * 管理空间分类目录权限
+   */
+  String FOLDER_MANAGE = "folder:manage";
+
+  /**
    * 图片查看权限
    */
   String PICTURE_VIEW = "picture:view";

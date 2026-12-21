@@ -28,6 +28,8 @@ import cn.hutool.core.util.ObjUtil;
 import cn.hutool.json.JSONUtil;
 
 import com.web.yunpicturebackend.Service.UserService;
+import com.web.yunpicturebackend.manager.auth.SpaceUserAuthManager;
+import com.web.yunpicturebackend.manager.auth.model.SpaceUserPermissionConstant;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -46,6 +48,8 @@ public class SpaceAnalyzeServiceImpl implements SpaceAnalyzeService {
   private SpaceService spaceService;
   @Resource
   private PictureService pictureService;
+  @Resource
+  private SpaceUserAuthManager spaceUserAuthManager;
 
   public SpaceAnalyzeServiceImpl(UserService userService) {
     this.userService = userService;
@@ -59,7 +63,13 @@ public class SpaceAnalyzeServiceImpl implements SpaceAnalyzeService {
     ThrowUtils.throwIf(spaceId == null, ErrorCode.PARAMS_ERROR);
     Space space = spaceService.getById(spaceId);
     ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR);
-    spaceService.checkSpaceAuth(loginUser, space);
+    // 全局管理员可查看任意空间分析；其余用户需要具备空间分析权限
+    if (userService.isAdmin(loginUser)) {
+      return;
+    }
+    List<String> permissions = spaceUserAuthManager.getPermissionList(space, loginUser);
+    ThrowUtils.throwIf(!permissions.contains(SpaceUserPermissionConstant.SPACE_ANALYZE),
+        ErrorCode.NO_AUTH_ERROR);
   }
 
   private static void fillAnalyzeQueryWrapper(SpaceAnalyzeRequest spaceAnalyzeRequest,

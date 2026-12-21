@@ -92,6 +92,31 @@ public class PictureVO {
   private String aiOcrText;
 
   /**
+   * AI 分析的一句话描述（null 表示尚未完成分析）
+   */
+  private String aiDescription;
+
+  /**
+   * AI 标签（JSON 数组字符串）
+   */
+  private String aiTags;
+
+  /**
+   * AI 识别场景
+   */
+  private String aiScene;
+
+  /**
+   * AI 识别主题
+   */
+  private String aiTheme;
+
+  /**
+   * AI 识别颜色（JSON 数组字符串）
+   */
+  private String aiColors;
+
+  /**
    * 用户 id
    */
   private Long userId;
@@ -104,6 +129,11 @@ public class PictureVO {
    * 空间 id
    */
   private Long spaceId;
+
+  /**
+   * 分类目录 id
+   */
+  private Long folderId;
 
   /**
    * 创建时间

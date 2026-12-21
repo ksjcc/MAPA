@@ -1,0 +1,91 @@
+/**
+ * 云图库 · 摄影编辑部设计令牌
+ *
+ * 柔白画布、薰衣草紫、蓝灰和炭黑构成统一的创作界面。
+ */
+@import './design-tokens.css';
+
+:root {
+  /* Soft white, lilac, cool gray and ink */
+  --color-primary: #7359ee;
+  --color-primary-pressed: #5f46d2;
+  --color-canvas: #ffffff;
+  --color-surface-soft: #f8f8fb;
+  --color-surface-card: #f1f1f7;
+  --color-secondary-bg: #efeff6;
+  --color-secondary-pressed: #e2e1ee;
+  --color-ink: #222333;
+  --color-ink-soft: #303144;
+  --color-body: #585b6e;
+  --color-charcoal: #232333;
+  --color-mute: #767a8e;
+  --color-ash: #9396a7;
+  --color-stone: #d0d0dc;
+  --color-hairline: #e5e5ed;
+  --color-hairline-soft: #efeff4;
+  --color-focus-outer: #b6a9ff;
+  --color-error: #bb5366;
+  --color-success-pale: #e2ece5;
+
+  /* Existing component aliases */
+  --bg: var(--color-canvas);
+  --bg-deep: #f2f1f9;
+  --surface: rgba(255, 255, 255, 0.98);
+  --surface-strong: var(--color-canvas);
+  --surface-quiet: var(--color-surface-soft);
+  --ink-1: var(--color-ink);
+  --ink-2: var(--color-body);
+  --ink-3: var(--color-mute);
+  --ink-4: var(--color-ash);
+  --ink-inverse: #ffffff;
+  --line: var(--color-hairline-soft);
+  --line-strong: var(--color-stone);
+  --line-glass: var(--color-hairline);
+  --brand-1: var(--color-primary);
+  --brand-2: var(--color-primary-pressed);
+  --brand-3: #c5bbfa;
+  --brand-4: #9e8cf2;
+  --brand-5: #efb4c5;
+  --brand-ink: #5943d2;
+  --grad-brand: linear-gradient(120deg, #7359ee 0%, #9382f6 100%);
+  --grad-brand-soft: linear-gradient(135deg, #f0edff 0%, #f6f5fc 100%);
+  --grad-cool: linear-gradient(135deg, #eef4fc 0%, #f8f8fb 100%);
+  --grad-warm: linear-gradient(135deg, #fcf3f1 0%, #f9f8fc 100%);
+  --grad-ink: linear-gradient(120deg, #26243b 0%, #494270 100%);
+
+  /* Elevation: imagery and whitespace carry hierarchy */
+  --shadow-xs: 0 2px 8px rgba(34, 35, 51, 0.035);
+  --shadow-s: 0 5px 18px rgba(34, 35, 51, 0.05);
+  --shadow-m: 0 12px 32px rgba(34, 35, 51, 0.07);
+  --shadow-l: 0 24px 60px rgba(34, 35, 51, 0.10);
+  --shadow-brand: 0 8px 20px rgba(115, 89, 238, 0.14);
+  --shadow-glow: 0 0 0 3px rgba(115, 89, 238, 0.13);
+
+  /* Shape vocabulary: 8px utility, 16px standard, 32px large, pill */
+  --r-xs: 0;
+  --r-s: 8px;
+  --r-m: 10px;
+  --r-l: 14px;
+  --r-xl: 20px;
+  --r-pill: 9999px;
+
+  /* 8px rhythm */
+  --gap-1: 4px;
+  --gap-2: 8px;
+  --gap-3: 12px;
+  --gap-4: 16px;
+  --gap-5: 24px;
+  --gap-6: 32px;
+  --page-max: 1440px;
+  --header-h: 72px;
+
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.2, 0.64, 1);
+  --dur-1: 0.16s;
+  --dur-2: 0.24s;
+  --dur-3: 0.4s;
+
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'HarmonyOS Sans SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+}

@@ -2,6 +2,7 @@ package com.web.yunpicturebackend.manager.vector;
 
 import java.util.List;
 
+import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
@@ -9,18 +10,25 @@ import com.web.yunpicturebackend.Service.PictureService;
 import com.web.yunpicturebackend.agent.embedding.EmbeddingApi;
 import com.web.yunpicturebackend.model.entity.Picture;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class VectorAsyncService {
   private final PictureService pictureService;
 
   private final EmbeddingApi embeddingApi;
 
   private final MilvusManager milvusManager;
+
+  public VectorAsyncService(
+      @Lazy PictureService pictureService,
+      EmbeddingApi embeddingApi,
+      MilvusManager milvusManager) {
+    this.pictureService = pictureService;
+    this.embeddingApi = embeddingApi;
+    this.milvusManager = milvusManager;
+  }
 
   @Async
   public void embedding(Long pictureId) {

@@ -27,7 +27,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 import com.web.yunpicturebackend.model.enums.PictureReviewStatusEnum;
-import com.web.yunpicturebackend.manager.CosManager;
+import com.web.yunpicturebackend.manager.OssManager;
 import com.web.yunpicturebackend.manager.upload.PictureUploadTemplate;
 import com.web.yunpicturebackend.manager.upload.UrlPictureUpload;
 import com.web.yunpicturebackend.manager.vector.MilvusManager;
@@ -36,8 +36,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.qcloud.cos.model.PutObjectResult;
-import com.qcloud.cos.model.ciModel.persistence.ImageInfo;
 import com.web.yunpicturebackend.Service.PictureService;
 import com.web.yunpicturebackend.Service.SpaceService;
 import com.web.yunpicturebackend.Service.UserService;
@@ -86,8 +84,6 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture> implements PictureService {
   @Resource
-  private PictureUploadTemplate pictureUploadTemplate;
-  @Resource
   private SpaceService spaceService;
   @Resource
   private UrlPictureUpload urlPictureUpload;
@@ -98,7 +94,7 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture> impl
   @Resource
   private UserService userService;
   @Resource
-  private CosManager cosManager;
+  private OssManager ossManager;
   @Resource
   private MilvusManager milvusmanager;
   @Resource
@@ -111,6 +107,9 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture> impl
   private PictureAnalysisAsyncService pictureAnalysisAsyncService;
   @Resource
   private PictureMapper pictureMapper;
+
+  @Resource
+  private com.web.yunpicturebackend.mapper.SpaceFolderMapper spaceFolderMapper;
 
   @Override
   public List<Picture> searchByKeyWord(String keyword, Long spaceId) {
@@ -181,6 +180,16 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture> impl
     ThrowUtils.throwIf(!(inputSource instanceof MultipartFile) && !(inputSource instanceof String),
         ErrorCode.PARAMS_ERROR, "文件格式错误");
     Long spaceid = pictureUploadRequest.getSpaceId();
+    Long folderId = pictureUploadRequest.getFolderId();
+    if (folderId != null) {
+      com.web.yunpicturebackend.model.entity.SpaceFolder folder = spaceFolderMapper.selectById(folderId);
+      ThrowUtils.throwIf(folder == null, ErrorCode.NOT_FOUND_ERROR, "目录不存在");
+      if (spaceid == null) {
+        spaceid = folder.getSpaceId();
+      } else if (!spaceid.equals(folder.getSpaceId())) {
+        throw new BusinessException(ErrorCode.PARAMS_ERROR, "目录不属于当前空间");
+      }
+    }
     if (spaceid != null) {
       Space space = spaceService.getById(spaceid);
       ThrowUtils.throwIf(space == null, ErrorCode.NOT_FOUND_ERROR, "空间不存在");
@@ -221,13 +230,18 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture> impl
     UploadPictureResult uploadPictureResult = pictureUploadTemplate.uploadPicture(inputSource, uploadPathPrefix);
     Picture picture = new Picture();
     picture.setSpaceId(spaceid);
+    picture.setFolderId(folderId);
     picture.setUrl(uploadPictureResult.getUrl());
     picture.setThumbnailUrl(uploadPictureResult.getThumbnailUrl());
     String picName = uploadPictureResult.getPicName();
-    if (pictureUploadRequest != null && StrUtil.isNotBlank(picName)) {
+    if (pictureUploadRequest != null && StrUtil.isNotBlank(pictureUploadRequest.getPicName())) {
       picName = pictureUploadRequest.getPicName();
     }
-    picture.setName(picName);
+    if (StrUtil.isBlank(picName)) {
+      picName = "未命名图片";
+    }
+    // name 列长度 128，超长会触发数据库写入失败
+    picture.setName(StrUtil.sub(picName, 0, 128));
     picture.setPicSize(uploadPictureResult.getPicSize());
     picture.setPicWidth(uploadPictureResult.getPicWidth());
     picture.setPicHeight(uploadPictureResult.getPicHeight());
@@ -292,6 +306,9 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture> impl
     String reviewMessage = pictureQueryRequest.getReviewMessage();
     Long reviewerId = pictureQueryRequest.getReviewerId();
     Long spaceId = pictureQueryRequest.getSpaceId();
+    Long folderId = pictureQueryRequest.getFolderId();
+    boolean nullFolderId = pictureQueryRequest.isNullFolderId();
+    List<Long> folderIds = pictureQueryRequest.getFolderIds();
     Date startEditTime = pictureQueryRequest.getStartEditTime();
     Date endEditTime = pictureQueryRequest.getEndEditTime();
     boolean nullSpaceId = pictureQueryRequest.isNullSpaceId();
@@ -301,12 +318,30 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture> impl
       queryWrapper.and(
           qw -> qw.like("name", searchText)
               .or()
-              .like("introduction", searchText));
+              .like("introduction", searchText)
+              .or()
+              .like("tags", searchText)
+              .or()
+              .like("category", searchText)
+              .or()
+              .like("aiDescription", searchText)
+              .or()
+              .like("aiOcrText", searchText));
     }
     queryWrapper.eq(ObjUtil.isNotEmpty(id), "id", id);
     queryWrapper.eq(ObjUtil.isNotEmpty(userId), "userId", userId);
     queryWrapper.eq(ObjUtil.isNotEmpty(spaceId), "spaceId", spaceId);
     queryWrapper.isNull(nullSpaceId, "spaceId");
+    if (CollUtil.isNotEmpty(folderIds)) {
+      if (nullFolderId) {
+        queryWrapper.and(qw -> qw.in("folderId", folderIds).or().isNull("folderId"));
+      } else {
+        queryWrapper.in("folderId", folderIds);
+      }
+    } else {
+      queryWrapper.eq(ObjUtil.isNotEmpty(folderId), "folderId", folderId);
+      queryWrapper.isNull(nullFolderId, "folderId");
+    }
     queryWrapper.like(StrUtil.isNotBlank(name), "name", name);
     queryWrapper.like(StrUtil.isNotBlank(introduction), "introduction", introduction);
     queryWrapper.like(StrUtil.isNotBlank(picFormat), "picFormat", picFormat);
@@ -402,11 +437,11 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture> impl
       return;
     }
     // 删除图片
-    cosManager.deleteObject(pictureUrl);
+    ossManager.deleteObjectByUrl(pictureUrl);
     String thumbnailUrl = oldPicture.getThumbnailUrl();
-    // 删除缩略图
-    if (StrUtil.isNotBlank(thumbnailUrl)) {
-      cosManager.deleteObject(thumbnailUrl);
+    // 删除缩略图（OSS 版本缩略图默认与原图地址相同，避免重复删除）
+    if (StrUtil.isNotBlank(thumbnailUrl) && !thumbnailUrl.equals(pictureUrl)) {
+      ossManager.deleteObjectByUrl(thumbnailUrl);
     }
   }
 

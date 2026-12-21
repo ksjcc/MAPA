@@ -23,7 +23,7 @@ import com.web.yunpicturebackend.Service.PictureService;
 import com.web.yunpicturebackend.Service.SpaceService;
 import com.web.yunpicturebackend.Service.UserService;
 import com.web.yunpicturebackend.annotation.AuthCheck;
-import com.web.yunpicturebackend.annotation.SaSpaceCheckPermission;
+import com.web.yunpicturebackend.manager.auth.annotation.SaSpaceCheckPermission;
 import com.web.yunpicturebackend.api.aliyunai.AliYunAiApi;
 import com.web.yunpicturebackend.api.aliyunai.model.CreateOutPaintingTaskResponse;
 import com.web.yunpicturebackend.api.aliyunai.model.GetOutPaintingTaskResponse;
@@ -242,8 +242,8 @@ public class PictureController {
       HttpServletRequest request) {
     long current = pictureQueryRequest.getCurrent();
     long size = pictureQueryRequest.getPageSize();
-    // 限制爬虫
-    ThrowUtils.throwIf(size > 20, ErrorCode.PARAMS_ERROR);
+    // 限制爬虫（前端分页提供 12 / 24 / 36 档位）
+    ThrowUtils.throwIf(size > 60, ErrorCode.PARAMS_ERROR);
     // 空间权限校验
     Long spaceId = pictureQueryRequest.getSpaceId();
     if (spaceId == null) {

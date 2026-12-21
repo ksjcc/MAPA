@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.web.yunpicturebackend.Service.SpaceService;
 import com.web.yunpicturebackend.Service.SpaceUserService;
 import com.web.yunpicturebackend.Service.UserService;
-import com.web.yunpicturebackend.annotation.SaSpaceCheckPermission;
+import com.web.yunpicturebackend.manager.auth.annotation.SaSpaceCheckPermission;
 import com.web.yunpicturebackend.common.BaseResponse;
 import com.web.yunpicturebackend.common.DeleteRequest;
 import com.web.yunpicturebackend.common.ResultUtils;
@@ -22,14 +22,18 @@ import com.web.yunpicturebackend.exception.BusinessException;
 import com.web.yunpicturebackend.exception.ErrorCode;
 import com.web.yunpicturebackend.exception.ThrowUtils;
 import com.web.yunpicturebackend.manager.auth.model.SpaceUserPermissionConstant;
+import com.web.yunpicturebackend.model.dto.spaceuser.SpaceInviteCodeRequest;
+import com.web.yunpicturebackend.model.dto.spaceuser.SpaceJoinRequest;
 import com.web.yunpicturebackend.model.dto.spaceuser.SpaceUserAddRequest;
 import com.web.yunpicturebackend.model.dto.spaceuser.SpaceUserEditRequest;
 import com.web.yunpicturebackend.model.dto.spaceuser.SpaceUserQueryRequest;
+import com.web.yunpicturebackend.model.entity.Space;
 import com.web.yunpicturebackend.model.entity.SpaceUser;
 import com.web.yunpicturebackend.model.entity.User;
 import com.web.yunpicturebackend.model.vo.SpaceUserVO;
 
 import cn.hutool.core.util.ObjectUtil;
+import cn.hutool.core.util.StrUtil;
 import lombok.extern.slf4j.Slf4j;
 
 @RestController
@@ -44,6 +48,7 @@ public class SpaceUserController {
   private SpaceService spaceService;
 
   @PostMapping("/add")
+  @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.SPACE_USER_MANAGE)
   public BaseResponse<Long> addSpaceUser(@RequestBody SpaceUserAddRequest spaceUserAddRequest,
       HttpServletRequest request) {
     ThrowUtils.throwIf(spaceUserAddRequest == null, ErrorCode.PARAMS_ERROR);
@@ -65,6 +70,9 @@ public class SpaceUserController {
     // 判断是否存在
     SpaceUser oldSpaceUser = spaceUserService.getById(id);
     ThrowUtils.throwIf(oldSpaceUser == null, ErrorCode.NOT_FOUND_ERROR);
+    Space space = spaceService.getById(oldSpaceUser.getSpaceId());
+    ThrowUtils.throwIf(space != null && oldSpaceUser.getUserId().equals(space.getUserId()),
+        ErrorCode.OPERATION_ERROR, "不能移除空间创建者");
     // 操作数据库
     boolean result = spaceUserService.removeById(id);
     ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR);
@@ -89,10 +97,10 @@ public class SpaceUserController {
   }
 
   /**
-   * 查询成员信息列表
+   * 查询成员信息列表（团队成员均可查看成员名单，管理操作需要 spaceUser:manage 权限）
    */
   @PostMapping("/list")
-  @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.SPACE_USER_MANAGE)
+  @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.PICTURE_VIEW)
   public BaseResponse<List<SpaceUserVO>> listSpaceUser(@RequestBody SpaceUserQueryRequest spaceUserQueryRequest,
       HttpServletRequest request) {
     ThrowUtils.throwIf(spaceUserQueryRequest == null, ErrorCode.PARAMS_ERROR);
@@ -120,6 +128,12 @@ public class SpaceUserController {
     long id = spaceUserEditRequest.getId();
     SpaceUser oldSpaceUser = spaceUserService.getById(id);
     ThrowUtils.throwIf(oldSpaceUser == null, ErrorCode.NOT_FOUND_ERROR);
+    Space space = spaceService.getById(oldSpaceUser.getSpaceId());
+    if (space != null && oldSpaceUser.getUserId().equals(space.getUserId())
+        && StrUtil.isNotBlank(spaceUser.getSpaceRole())
+        && !spaceUser.getSpaceRole().equals(oldSpaceUser.getSpaceRole())) {
+      throw new BusinessException(ErrorCode.OPERATION_ERROR, "不能修改空间创建者的角色");
+    }
     // 操作数据库
     boolean result = spaceUserService.updateById(spaceUser);
     ThrowUtils.throwIf(!result, ErrorCode.OPERATION_ERROR);
@@ -137,5 +151,44 @@ public class SpaceUserController {
     List<SpaceUser> spaceUserList = spaceUserService.list(
         spaceUserService.getQueryWrapper(spaceUserQueryRequest));
     return ResultUtils.success(spaceUserService.getSpaceUserVOList(spaceUserList));
+  }
+
+  /**
+   * 获取团队空间邀请码（空间管理员可用，不存在时自动生成）
+   */
+  @PostMapping("/invite-code")
+  @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.SPACE_USER_MANAGE)
+  public BaseResponse<String> getSpaceInviteCode(@RequestBody SpaceInviteCodeRequest spaceInviteCodeRequest) {
+    ThrowUtils.throwIf(spaceInviteCodeRequest == null
+        || spaceInviteCodeRequest.getSpaceId() == null
+        || spaceInviteCodeRequest.getSpaceId() <= 0, ErrorCode.PARAMS_ERROR);
+    String inviteCode = spaceService.getOrCreateInviteCode(spaceInviteCodeRequest.getSpaceId());
+    return ResultUtils.success(inviteCode);
+  }
+
+  /**
+   * 重置团队空间邀请码（旧邀请码立即失效）
+   */
+  @PostMapping("/invite-code/reset")
+  @SaSpaceCheckPermission(value = SpaceUserPermissionConstant.SPACE_USER_MANAGE)
+  public BaseResponse<String> resetSpaceInviteCode(@RequestBody SpaceInviteCodeRequest spaceInviteCodeRequest) {
+    ThrowUtils.throwIf(spaceInviteCodeRequest == null
+        || spaceInviteCodeRequest.getSpaceId() == null
+        || spaceInviteCodeRequest.getSpaceId() <= 0, ErrorCode.PARAMS_ERROR);
+    String inviteCode = spaceService.resetInviteCode(spaceInviteCodeRequest.getSpaceId());
+    return ResultUtils.success(inviteCode);
+  }
+
+  /**
+   * 通过邀请码加入团队空间（默认以浏览者角色加入）
+   */
+  @PostMapping("/join")
+  public BaseResponse<Long> joinSpace(@RequestBody SpaceJoinRequest spaceJoinRequest,
+      HttpServletRequest request) {
+    ThrowUtils.throwIf(spaceJoinRequest == null || StrUtil.isBlank(spaceJoinRequest.getInviteCode()),
+        ErrorCode.PARAMS_ERROR, "邀请码不能为空");
+    User loginUser = userService.getLoginUser(request);
+    Long spaceId = spaceUserService.joinSpace(spaceJoinRequest.getInviteCode(), loginUser);
+    return ResultUtils.success(spaceId);
   }
 }

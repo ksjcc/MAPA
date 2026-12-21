@@ -214,6 +214,19 @@ public class Picture implements Serializable {
   }
 
   /**
+   * 所属分类目录 id（null 表示空间根目录）
+   */
+  private Long folderId;
+
+  public Long getFolderId() {
+    return folderId;
+  }
+
+  public void setFolderId(Long folderId) {
+    this.folderId = folderId;
+  }
+
+  /**
    * 审核状态：0-待审核; 1-通过; 2-拒绝
    */
   private Integer reviewStatus;

@@ -74,4 +74,20 @@ public interface SpaceService extends IService<Space> {
      * @param space
      */
     void checkSpaceAuth(User loginUser, Space space);
+
+    /**
+     * 获取团队空间邀请码，不存在时自动生成
+     *
+     * @param spaceId 空间 id
+     * @return 邀请码
+     */
+    String getOrCreateInviteCode(Long spaceId);
+
+    /**
+     * 重置团队空间邀请码（旧邀请码立即失效）
+     *
+     * @param spaceId 空间 id
+     * @return 新的邀请码
+     */
+    String resetInviteCode(Long spaceId);
 }

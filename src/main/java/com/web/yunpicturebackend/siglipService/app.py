@@ -26,6 +26,19 @@ PORT = int(os.getenv("SIGLIP_PORT", "8000"))
 REQUEST_TIMEOUT_SECONDS = int(os.getenv("SIGLIP_REQUEST_TIMEOUT_SECONDS", "15"))
 
 
+def _pooled(features):
+    """兼容 transformes 4.x / 5.x 两种返回类型。
+
+    4.x:  get_image_features() / get_text_features() 直接返回 Tensor
+    5.x:  返回 BaseModelOutputWithPooling（池化向量在 pooler_output 里）
+    """
+    if hasattr(features, "pooler_output"):
+        return features.pooler_output
+    if isinstance(features, (tuple, list)):
+        return features[0]
+    return features
+
+
 class EmbeddingRequest(BaseModel):
     imageUrl: Optional[str] = Field(default=None, description="Image URL, local path, file:// path, or data URL")
     text: Optional[str] = Field(default=None, description="Text to embed")
@@ -52,23 +65,24 @@ class SiglipService:
             return
 
         MODEL_DIR.mkdir(parents=True, exist_ok=True)
-        model_source = str(MODEL_DIR) if any(MODEL_DIR.iterdir()) else MODEL_NAME
+        # 只有存在 config.json 才算"完整的本地模型目录"。
+        # 不能用 any(MODEL_DIR.iterdir())：HF 缓存子目录也会让目录非空，但那是加载不了的。
+        is_local_model = (MODEL_DIR / "config.json").exists()
+        model_source = str(MODEL_DIR) if is_local_model else MODEL_NAME
         logger.info("Loading SigLIP model from %s on %s", model_source, self.device)
 
         self.processor = AutoProcessor.from_pretrained(
             model_source,
-            cache_dir=str(MODEL_DIR),
-            local_files_only=model_source == str(MODEL_DIR),
+            local_files_only=is_local_model,
         )
         self.model = SiglipModel.from_pretrained(
             model_source,
-            cache_dir=str(MODEL_DIR),
-            local_files_only=model_source == str(MODEL_DIR),
+            local_files_only=is_local_model,
         )
         self.model.to(self.device)
         self.model.eval()
 
-        if model_source != str(MODEL_DIR):
+        if not is_local_model:
             self.processor.save_pretrained(MODEL_DIR)
             self.model.save_pretrained(MODEL_DIR)
             logger.info("Saved SigLIP model to %s", MODEL_DIR)
@@ -81,9 +95,9 @@ class SiglipService:
         inputs = self.processor(images=image, return_tensors="pt")
         inputs = {key: value.to(self.device) for key, value in inputs.items()}
 
-        with torch.no_grad():
-            features = self.model.get_image_features(**inputs)
-            normalized = torch.nn.functional.normalize(features, p=2, dim=-1)
+        with torch.inference_mode():
+            features = _pooled(self.model.get_image_features(**inputs))
+            normalized = torch.nn.functional.normalize(features.float(), p=2, dim=-1)
 
         return normalized[0].detach().cpu().tolist()
 
@@ -94,9 +108,9 @@ class SiglipService:
         inputs = self.processor(text=[text.strip()], padding="max_length", truncation=True, return_tensors="pt")
         inputs = {key: value.to(self.device) for key, value in inputs.items()}
 
-        with torch.no_grad():
-            features = self.model.get_text_features(**inputs)
-            normalized = torch.nn.functional.normalize(features, p=2, dim=-1)
+        with torch.inference_mode():
+            features = _pooled(self.model.get_text_features(**inputs))
+            normalized = torch.nn.functional.normalize(features.float(), p=2, dim=-1)
 
         return normalized[0].detach().cpu().tolist()
 

@@ -2,9 +2,11 @@ spring:
   autoconfigure:
     exclude:
       - org.apache.shardingsphere.spring.boot.ShardingSphereAutoConfiguration
+      # local 环境不要求 Redis：禁用 Redis 版 Sa-Token DAO，回退到默认内存实现
+      - cn.dev33.satoken.dao.SaTokenDaoRedisJackson
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://localhost:3307/yun-picture-db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8
+    url: jdbc:mysql://localhost:3306/yun-picture-db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8
     username: test
     password: 123456
   session:
@@ -27,5 +29,5 @@ langchain4j:
   qwen-vl:
     api-key: ${DASHSCOPE_API_KEY:your-api-key}
     base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
-    model-name: qwen2.5-vl-72b-instruct
+    model-name: qwen3-vl-plus
     temperature: 0.2

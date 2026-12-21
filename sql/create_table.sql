@@ -16,6 +16,9 @@ create table if not exists user (
     createTime datetime default CURRENT_TIMESTAMP not null comment '创建时间',
     updateTime datetime default CURRENT_TIMESTAMP not null on update CURRENT_TIMESTAMP comment '更新时间',
     isDelete tinyint default 0 not null comment '是否删除',
+    vipExpireTime datetime NULL COMMENT '会员过期时间',
+    vipCode varchar(128) NULL COMMENT '会员兑换码',
+    vipNumber bigint NULL COMMENT '会员编号',
     UNIQUE KEY uk_userAccount (userAccount),
     INDEX idx_userName (userName)
 ) comment '用户' collate = utf8mb4_unicode_ci;
@@ -38,34 +41,30 @@ create table if not exists picture (
     editTime datetime default CURRENT_TIMESTAMP not null comment '编辑时间',
     updateTime datetime default CURRENT_TIMESTAMP not null on update CURRENT_TIMESTAMP comment '更新时间',
     isDelete tinyint default 0 not null comment '是否删除',
-    INDEX idx_name (name), -- 提升基于图片名称的查询性能
-    INDEX idx_introduction (introduction), -- 用于模糊搜索图片简介
-    INDEX idx_category (category), -- 提升基于分类的查询性能
-    INDEX idx_tags (tags), -- 提升基于标签的查询性能
-    INDEX idx_userId (userId) -- 提升基于用户 ID 的查询性能
+    reviewStatus int default 0 not null comment '审核状态：0-待审核; 1-通过; 2-拒绝',
+    reviewMessage varchar(512) null comment '审核信息',
+    reviewerId bigint null comment '审核人 ID',
+    reviewTime datetime null comment '审核时间',
+    thumbnailUrl varchar(512) null comment '缩略图 url',
+    aiTags varchar(1024) null comment 'AI 标签（JSON 数组）',
+    aiDescription varchar(1024) null comment 'AI 图片描述',
+    aiScene varchar(255) null comment 'AI 场景识别结果',
+    aiColors varchar(512) null comment 'AI 颜色识别结果（JSON 数组）',
+    aiTheme varchar(255) null comment 'AI 主题识别结果',
+    aiOcrText varchar(2048) null comment 'AI OCR 文本识别结果',
+    spaceId bigint null comment '空间 id（为空表示公共空间）',
+    folderId bigint null comment '分类目录 id（为空表示空间根目录）',
+    picColor varchar(16) null comment '图片主色调',
+    INDEX idx_name (name),
+    INDEX idx_introduction (introduction),
+    INDEX idx_category (category),
+    INDEX idx_tags (tags),
+    INDEX idx_userId (userId),
+    INDEX idx_reviewStatus (reviewStatus),
+    INDEX idx_spaceId (spaceId),
+    INDEX idx_folderId (folderId),
+    FULLTEXT KEY ft_search (aiOcrText, aiDescription, name) WITH PARSER ngram
 ) comment '图片' collate = utf8mb4_unicode_ci;
-
-ALTER TABLE picture
--- 添加新列
-ADD COLUMN reviewStatus INT DEFAULT 0 NOT NULL COMMENT '审核状态：0-待审核; 1-通过; 2-拒绝',
-ADD COLUMN reviewMessage VARCHAR(512) NULL COMMENT '审核信息',
-ADD COLUMN reviewerId BIGINT NULL COMMENT '审核人 ID',
-ADD COLUMN reviewTime DATETIME NULL COMMENT '审核时间';
-
--- 创建基于 reviewStatus 列的索引
-CREATE INDEX idx_reviewStatus ON picture (reviewStatus);
-
-ALTER TABLE picture
--- 添加新列
-ADD COLUMN thumbnailUrl varchar(512) NULL COMMENT '缩略图 url';
-
-ALTER TABLE picture
-ADD COLUMN aiTags varchar(1024) NULL COMMENT 'AI 标签（JSON 数组）',
-ADD COLUMN aiDescription varchar(1024) NULL COMMENT 'AI 图片描述',
-ADD COLUMN aiScene varchar(255) NULL COMMENT 'AI 场景识别结果',
-ADD COLUMN aiColors varchar(512) NULL COMMENT 'AI 颜色识别结果（JSON 数组）',
-ADD COLUMN aiTheme varchar(255) NULL COMMENT 'AI 主题识别结果',
-ADD COLUMN aiOcrText varchar(2048) NULL COMMENT 'AI OCR 文本识别结果';
 
 -- 空间表
 create table if not exists space(
@@ -81,28 +80,28 @@ create table if not exists space(
     editTime datetime default CURRENT_TIMESTAMP not null comment '编辑时间',
     updateTime datetime default CURRENT_TIMESTAMP not null on update CURRENT_TIMESTAMP comment '更新时间',
     isDelete tinyint default 0 not null comment '是否删除',
-    -- 索引设计
-    index idx_userId (userId), -- 提升基于用户的查询效率
-    index idx_spaceName (spaceName), -- 提升基于空间名称的查询效率
-    index idx_spaceLevel (spaceLevel) -- 提升按空间级别查询的效率
+    spaceType int default 0 not null comment '空间类型：0-私有 1-团队',
+    inviteCode varchar(32) null comment '团队空间邀请码',
+    index idx_userId (userId),
+    index idx_spaceName (spaceName),
+    index idx_spaceLevel (spaceLevel),
+    index idx_spaceType (spaceType),
+    unique key uk_inviteCode (inviteCode)
 ) comment '空间' collate = utf8mb4_unicode_ci;
 
--- 添加新列
-ALTER TABLE picture
-ADD COLUMN spaceId bigint null comment '空间 id（为空表示公共空间）';
-
--- 创建索引
-CREATE INDEX idx_spaceId ON picture (spaceId);
-
--- 添加新列
-ALTER TABLE picture
-ADD COLUMN picColor varchar(16) null comment '图片主色调';
-
--- 支持空间类型，添加新列
-ALTER TABLE space
-ADD COLUMN spaceType int default 0 not null comment '空间类型：0-私有 1-团队';
-
-CREATE INDEX idx_spaceType ON space(spaceType);
+-- 空间分类目录表（支持嵌套）
+create table if not exists space_folder (
+    id bigint not null comment 'id' primary key,
+    spaceId bigint not null comment '所属空间 id',
+    parentId bigint default 0 not null comment '父目录 id，0 表示根目录',
+    name varchar(80) not null comment '目录名称',
+    userId bigint not null comment '创建用户 id',
+    createTime datetime default CURRENT_TIMESTAMP not null comment '创建时间',
+    updateTime datetime default CURRENT_TIMESTAMP not null on update CURRENT_TIMESTAMP comment '更新时间',
+    isDelete tinyint default 0 not null comment '是否删除',
+    INDEX idx_folder_spaceId (spaceId),
+    INDEX idx_folder_parentId (parentId)
+) comment '空间分类目录' collate = utf8mb4_unicode_ci;
 
 -- 空间成员表
 create table if not exists space_user (
@@ -112,28 +111,7 @@ create table if not exists space_user (
     spaceRole varchar(128) default 'viewer' null comment '空间角色：viewer/editor/admin',
     createTime datetime default CURRENT_TIMESTAMP not null comment '创建时间',
     updateTime datetime default CURRENT_TIMESTAMP not null on update CURRENT_TIMESTAMP comment '更新时间',
-    -- 索引设计
-    UNIQUE KEY uk_spaceId_userId (spaceId, userId), -- 唯一索引，用户在一个空间中只能有一个角色
-    INDEX idx_spaceId (spaceId), -- 提升按空间查询的性能
-    INDEX idx_userId (userId) -- 提升按用户查询的性能
+    UNIQUE KEY uk_spaceId_userId (spaceId, userId),
+    INDEX idx_spaceId (spaceId),
+    INDEX idx_userId (userId)
 ) comment '空间用户关联' collate = utf8mb4_unicode_ci;
-
--- 扩展用户表：新增会员功能
-ALTER TABLE user
-ADD COLUMN vipExpireTime datetime NULL COMMENT '会员过期时间',
-ADD COLUMN vipCode varchar(128) NULL COMMENT '会员兑换码',
-ADD COLUMN vipNumber bigint NULL COMMENT '会员编号';
-
--- 本地用 local profile，避开 ShardingSphere 分表
-GRANT ALL PRIVILEGES ON `yun-picture-db`.* TO 'ai_test_user' @'%';
-
-USE `yun-picture-db`;
-
-ALTER TABLE picture
-ADD FULLTEXT INDEX ft_search (
-    aiOcrText,
-    aiDescription,
-    name
-)
-WITH
-    PARSER ngram;
