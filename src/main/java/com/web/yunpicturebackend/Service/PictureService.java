@@ -91,7 +91,14 @@ public interface PictureService extends IService<Picture> {
       User loginUser);
 
   /**
-   * 根据图片id继续查询，实现两路召回 + RRF
+   * 根据图片id继续查询，实现向量 + 全文 + 关键词文本多路召回 + RRF
    */
   List<Long> searchIds(String query, int topN);
+
+  /**
+   * 带检索范围的语义召回：向量/全文/关键词文本三路召回后统一按范围过滤，再 RRF 融合。
+   *
+   * @param scope 检索范围，为空表示不限制范围（仅内部兼容使用）
+   */
+  List<Long> searchIds(String query, int topN, com.web.yunpicturebackend.agent.plan.PlanScope scope);
 }

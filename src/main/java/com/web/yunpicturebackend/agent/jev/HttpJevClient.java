@@ -49,40 +49,63 @@ public class HttpJevClient implements JevClient {
 
     String payload = buildPayload(state, questions);
     JevException lastError = null;
+    log.info("[Jev-HTTP] 请求开始 url={} model={} proxy={} stateLength={} questionCount={} timeout={}ms",
+        endpoint(), properties.getModel(), proxyEnabled()
+            ? properties.getProxyHost().trim() + ":" + properties.getProxyPort() : "direct",
+        state == null ? 0 : state.length(),
+        questions.size(), properties.getTimeout().toMillis());
 
     for (int attempt = 0; attempt <= properties.getMaxRetries(); attempt++) {
       if (attempt > 0) {
-        sleep(RETRY_BASE_MILLIS << (attempt - 1));
+        long retryWait = RETRY_BASE_MILLIS << (attempt - 1);
+        log.warn("[Jev-HTTP] 第 {} 次重试，等待 {}ms", attempt + 1, retryWait);
+        sleep(retryWait);
       }
+      long requestStart = System.currentTimeMillis();
       try {
-        HttpResponse response = HttpRequest.post(endpoint())
+        log.info("[Jev-HTTP] 发送请求 attempt={}/{}", attempt + 1, properties.getMaxRetries() + 1);
+        HttpRequest request = HttpRequest.post(endpoint())
             .header("Authorization", "Bearer " + properties.getApiKey())
             .contentType("application/json")
             .body(payload)
-            .timeout((int) properties.getTimeout().toMillis())
-            .execute();
+            .timeout((int) properties.getTimeout().toMillis());
+        if (proxyEnabled()) {
+          // 只给 Jev 请求设置代理，避免影响其它外部调用
+          request.setHttpProxy(properties.getProxyHost().trim(), properties.getProxyPort());
+        }
+        HttpResponse response = request.execute();
 
         int status = response.getStatus();
         String body = response.body();
+        long cost = System.currentTimeMillis() - requestStart;
+        log.info("[Jev-HTTP] 收到响应 status={} cost={}ms bodyLength={} attempt={}/{}",
+            status, cost, body == null ? 0 : body.length(), attempt + 1, properties.getMaxRetries() + 1);
 
         // 429 限流 / 529 过载：官方明确要求指数退避后重试，不要立刻重发
         if (status == 429 || status == 529) {
           lastError = new JevException("System One 限流或过载，status=" + status);
-          log.warn("Jev 限流 status={} attempt={}", status, attempt);
+          log.warn("[Jev-HTTP] 限流或过载 status={} attempt={}/{}", status, attempt + 1, properties.getMaxRetries() + 1);
           continue;
         }
         if (status != 200) {
           throw new JevException("System One 调用失败，status=" + status + " body=" + StrUtil.maxLength(body, 500));
         }
-        return parse(body);
+        JevAnswers answers = parse(body);
+        log.info("[Jev-HTTP] 解析成功 model={} answers={} inputTokens={} outputTokens={}",
+            answers.model(), answers.answers().keySet(), answers.inputTokens(), answers.outputTokens());
+        return answers;
       } catch (JevException e) {
         lastError = e;
+        log.warn("[Jev-HTTP] 调用失败 attempt={}/{} error={}", attempt + 1,
+            properties.getMaxRetries() + 1, e.getMessage());
         // 鉴权、参数错误重试没意义，直接抛
         if (e.getMessage() != null && e.getMessage().contains("status=4")) {
           throw e;
         }
       } catch (Exception e) {
         lastError = new JevException("System One 调用异常: " + e.getMessage(), e);
+        log.warn("[Jev-HTTP] 调用异常 attempt={}/{} error={}", attempt + 1,
+            properties.getMaxRetries() + 1, e.getMessage(), e);
       }
     }
     throw lastError == null ? new JevException("System One 调用失败") : lastError;
@@ -144,8 +167,16 @@ public class HttpJevClient implements JevClient {
   }
 
   private String endpoint() {
-    String base = StrUtil.removeSuffix(properties.getBaseUrl(), "/");
+    String base = StrUtil.removeSuffix(StrUtil.trim(properties.getBaseUrl()), "/");
+    // 兼容把完整路径也写进 base-url 的情况，避免拼成 .../v1/systemone/v1/systemone
+    if (base.endsWith("/v1/systemone")) {
+      return base;
+    }
     return base + "/v1/systemone";
+  }
+
+  private boolean proxyEnabled() {
+    return StrUtil.isNotBlank(properties.getProxyHost()) && properties.getProxyPort() > 0;
   }
 
   private void sleep(long millis) {

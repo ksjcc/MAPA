@@ -103,6 +103,25 @@ create table if not exists space_folder (
     INDEX idx_folder_parentId (parentId)
 ) comment '空间分类目录' collate = utf8mb4_unicode_ci;
 
+-- 设计方案库表（用户保存的配图方案快照）
+create table if not exists design_plan (
+    id bigint not null comment 'id' primary key,
+    userId bigint not null comment '保存用户 id',
+    title varchar(128) not null comment '方案标题',
+    query varchar(1024) not null comment '用户原始需求',
+    summary varchar(4096) null comment '助手回复的文字说明',
+    planSource varchar(64) null comment '方案来源',
+    spaceId bigint null comment '检索范围空间 id（为空表示公共图库）',
+    groupCount int default 0 not null comment '方案组数',
+    pictureCount int default 0 not null comment '方案图片总数',
+    groupsJson longtext null comment '方案分组快照（AssistantPlanGroup 列表 JSON）',
+    createTime datetime default CURRENT_TIMESTAMP not null comment '创建时间',
+    updateTime datetime default CURRENT_TIMESTAMP not null on update CURRENT_TIMESTAMP comment '更新时间',
+    isDelete tinyint default 0 not null comment '是否删除',
+    INDEX idx_design_plan_userId (userId),
+    INDEX idx_design_plan_createTime (createTime)
+) comment '设计方案库' collate = utf8mb4_unicode_ci;
+
 -- 空间成员表
 create table if not exists space_user (
     id bigint auto_increment comment 'id' primary key,

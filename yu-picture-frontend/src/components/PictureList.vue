@@ -83,6 +83,9 @@
             <span class="dot">·</span>
             <span>{{ formatSize(picture.picSize) }}</span>
           </div>
+          <div v-if="picture.matchReason" class="pic-card__reason" :title="picture.matchReason">
+            {{ picture.matchReason }}
+          </div>
         </div>
       </article>
     </div>
@@ -390,6 +393,15 @@ const doShare = (picture: API.PictureVO, e: Event) => {
 
 .pic-card__tags--quiet {
   color: var(--ink-4);
+}
+
+.pic-card__reason {
+  overflow: hidden;
+  color: #245f55;
+  font-size: 11px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pic-tag {

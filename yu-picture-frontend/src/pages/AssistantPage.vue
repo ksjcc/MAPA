@@ -1,6 +1,10 @@
 <template>
   <div id="assistantPage" class="page assistant-page">
     <div class="assistant-page__toolbar">
+      <a-button @click="router.push('/design-plan')">
+        <template #icon><BookOutlined /></template>
+        设计方案库
+      </a-button>
       <a-button @click="clearChat">
         <template #icon><DeleteOutlined /></template>
         清空对话
@@ -17,11 +21,6 @@
             class="msg"
             :class="`msg--${msg.role}`"
           >
-            <div v-if="msg.role !== 'assistant'" class="msg__avatar">
-              <a-avatar :size="30" :src="loginUserStore.loginUser.userAvatar">
-                {{ (loginUserStore.loginUser.userName ?? '我').slice(0, 1) }}
-              </a-avatar>
-            </div>
             <div class="msg__body">
               <div class="msg__bubble">
                 <span class="msg__text">{{ msg.content }}</span>
@@ -36,12 +35,23 @@
                     <span>{{ group.name }}</span>
                     <span>{{ group.pictures.length }} 张精选</span>
                   </div>
-                  <div class="result-group__grid">
+                  <p v-if="group.rationale" class="result-group__rationale">{{ group.rationale }}</p>
+                  <div v-if="group.keywords?.length" class="result-group__keywords">
+                    <span
+                      v-for="keyword in group.keywords"
+                      :key="keyword"
+                      class="result-group__keyword"
+                    >
+                      {{ keyword }}
+                    </span>
+                  </div>
+                  <div v-if="group.pictures.length" class="result-group__grid">
                     <button
                       v-for="(picture, index) in group.pictures"
                       :key="picture.id ?? `${group.id}-${index}`"
                       class="result-card"
                       type="button"
+                      :title="picture.matchReason || picture.name || '图库图片'"
                       @click="openPicture(picture, msg)"
                     >
                       <img
@@ -50,10 +60,105 @@
                         :alt="picture.name ?? '图库图片'"
                         loading="lazy"
                       />
-                      <span class="result-card__name">{{ picture.name || '查看图片' }}</span>
+                      <div class="result-card__meta">
+                        <span class="result-card__name">{{ picture.name || '查看图片' }}</span>
+                        <span v-if="picture.matchReason" class="result-card__reason">
+                          {{ picture.matchReason }}
+                        </span>
+                      </div>
                     </button>
                   </div>
+                  <div v-else class="result-group__empty">
+                    {{ group.coverage || '当前方向暂无匹配素材' }}
+                  </div>
                 </section>
+              </div>
+              <div
+                v-if="msg.resultGroups?.length && resolvePlanQuery(msg) && msg.task !== 'FIND'"
+                class="plan-actions"
+              >
+                <span v-if="msg.saved" class="plan-actions__saved">
+                  <CheckOutlined />
+                  已保存到设计方案库
+                </span>
+                <a-button
+                  v-else
+                  size="small"
+                  type="primary"
+                  ghost
+                  :loading="savingMsgId === msg.id"
+                  @click="savePlan(msg)"
+                >
+                  <template #icon><SaveOutlined /></template>
+                  保存方案
+                </a-button>
+                <a-button
+                  v-if="msg.saved"
+                  size="small"
+                  type="link"
+                  @click="router.push('/design-plan')"
+                >
+                  查看设计方案库
+                </a-button>
+              </div>
+              <div
+                v-if="msg.archiveProposal"
+                class="archive-proposal"
+                :class="{ 'is-done': msg.archiveConfirmed }"
+              >
+                <div class="archive-proposal__head">
+                  <span class="archive-proposal__title">
+                    整理方案 · {{ msg.archiveProposal.categoryDimension || '综合分类' }}
+                  </span>
+                  <span class="archive-proposal__meta">
+                    {{ msg.archiveProposal.totalPictures ?? 0 }} 张图片
+                  </span>
+                </div>
+                <div v-if="msg.archiveProposal.categories?.length" class="archive-proposal__categories">
+                  <span
+                    v-for="category in msg.archiveProposal.categories"
+                    :key="category"
+                    class="archive-proposal__category"
+                  >
+                    {{ category }} · {{ msg.archiveProposal.categorySummary?.[category] ?? 0 }} 张
+                  </span>
+                </div>
+                <div class="archive-proposal__items">
+                  <div
+                    v-for="item in msg.archiveProposal.items ?? []"
+                    :key="item.pictureId"
+                    class="archive-proposal__item"
+                  >
+                    <img
+                      v-if="item.pictureUrl"
+                      :src="item.pictureUrl"
+                      :alt="item.pictureName || '图片'"
+                      loading="lazy"
+                    />
+                    <div class="archive-proposal__item-body">
+                      <b>{{ item.pictureName || '未命名图片' }}</b>
+                      <small>{{ item.tags?.length ? item.tags.join('、') : '暂无标签' }}</small>
+                      <span class="archive-proposal__target">
+                        {{ item.currentCategory || '未分类' }} → {{ item.targetCategory || '暂不调整' }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div class="archive-proposal__footer">
+                  <span v-if="msg.archiveSummary" class="archive-proposal__summary">
+                    {{ msg.archiveSummary }}
+                  </span>
+                  <a-button
+                    v-else
+                    type="primary"
+                    size="small"
+                    :loading="confirmingProposalId === msg.archiveProposal.proposalId"
+                    :disabled="pending || !msg.archiveProposal.proposalId"
+                    @click="confirmArchive(msg)"
+                  >
+                    确认执行分类
+                  </a-button>
+                </div>
               </div>
               <span class="msg__time">{{ msg.time }}</span>
             </div>
@@ -192,17 +297,22 @@ import { message } from 'ant-design-vue'
 import dayjs from 'dayjs'
 import {
   AppstoreOutlined,
+  BookOutlined,
+  CheckOutlined,
   DeleteOutlined,
   DoubleLeftOutlined,
   DoubleRightOutlined,
   MessageOutlined,
   PlusOutlined,
+  SaveOutlined,
   SendOutlined,
 } from '@ant-design/icons-vue'
 import PictureDetailModal from '@/components/PictureDetailModal.vue'
-import { agentChatUsingPost } from '@/api/agentController.ts'
-import { parseIntentUsingPost } from '@/api/planController.ts'
-import { listPictureVoByPageUsingPost } from '@/api/pictureController.ts'
+import {
+  assistantChatUsingPost,
+  confirmArchiveUsingPost,
+} from '@/api/assistantController.ts'
+import { saveDesignPlanUsingPost } from '@/api/designPlanController.ts'
 import { listSpaceVoByPageUsingPost } from '@/api/spaceController.ts'
 import { useLoginUserStore } from '@/stores/useLoginUserStore.ts'
 
@@ -212,6 +322,9 @@ const router = useRouter()
 interface PictureResultGroup {
   id: string
   name: string
+  rationale?: string
+  keywords?: string[]
+  coverage?: string
   pictures: API.PictureVO[]
 }
 
@@ -220,7 +333,15 @@ interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   time: string
+  query?: string
+  task?: string
+  planSource?: string
+  spaceId?: number | string
+  saved?: boolean
   resultGroups?: PictureResultGroup[]
+  archiveProposal?: API.ArchiveProposal
+  archiveConfirmed?: boolean
+  archiveSummary?: string
 }
 
 interface AssistantConversation {
@@ -234,10 +355,12 @@ interface AssistantConversation {
 
 const STORAGE_KEY = 'yunpicture-assistant-state-v1'
 const WELCOME_TEXT =
-  '你好，欢迎来到云图库。\n告诉我你正在寻找什么样的画面，或这张图片准备放在哪里，我会从图库中为你挑选合适的素材。\n也可以让我帮你了解图库内容、整理灵感。'
+  '你好，欢迎来到云图库。\n告诉我你想找什么画面，我会为你整理配图方案并挑选合适的素材。\n也可以选择工作区并告诉我分类标准，我会先生成整理方案，确认后再帮你分类。'
 
 const input = ref('')
 const pending = ref(false)
+const confirmingProposalId = ref('')
+const savingMsgId = ref<number | null>(null)
 const scrollRef = ref<HTMLElement>()
 
 // ---------- 历史对话栏收起 / 展开 ----------
@@ -397,16 +520,11 @@ const scrollToBottom = async () => {
 }
 
 const quickPrompts = [
-  '帮我分析一下图库里都有什么内容',
   '找几张秋天氛围、适合做海报的图',
   '推荐一些适合咖啡品牌公众号封面的素材',
-  '给我一个图库整理的归档建议',
+  '按颜色整理当前空间的图片：暖色、冷色、中性色',
+  '按主题整理当前空间的图片',
 ]
-
-const isPictureSearchRequest = (text: string) =>
-  /(?:找|搜索|查找|寻找|推荐|配图|挑选|搜一搜).{0,24}(?:图片|配图|素材|海报|封面|照片|壁纸|背景图|图)|(?:图片|配图|素材|海报|封面|照片|壁纸|背景图).{0,12}(?:找|搜索|推荐|配|挑选|适合)/.test(
-    text,
-  )
 
 const newConversation = () => {
   if (pending.value) {
@@ -512,73 +630,38 @@ const send = async () => {
 
   let reply = '我暂时没有拿到结果，请稍后再试一次。'
   let resultGroups: PictureResultGroup[] | undefined
+  let archiveProposal: API.ArchiveProposal | undefined
+  let planSource: string | undefined
+  let task: string | undefined
   try {
-    let intent: API.SearchIntent | undefined
-    const pictureSearchRequest = isPictureSearchRequest(content)
-    if (pictureSearchRequest) {
-      try {
-        const parsed = await parseIntentUsingPost({ query: content })
-        if (parsed.data.code === 0) {
-          intent = parsed.data.data
-        }
-      } catch {
-        // 意图识别暂不可用时，仍保留普通对话入口。
-      }
-    }
-
-    // 只有明确提出找图或配图时才执行分组推荐，避免把普通问答误路由成搜索。
-    if (pictureSearchRequest && intent?.task === 'SEARCH') {
-      const groups = intent.groups?.length
-        ? intent.groups.slice(0, 3)
-        : [{ id: 1, name: '为你推荐', keywords: [content] }]
-      const fetchedGroups = await Promise.all(
-        groups.map(async (group, index): Promise<PictureResultGroup> => {
-          const keywords = group.keywords?.filter(Boolean).slice(0, 2) ?? [content]
-          const searches = keywords.flatMap((keyword) => [
-            { searchText: keyword },
-            { tags: [keyword] },
-          ])
-          const results = await Promise.all(
-            searches.map(async (search) => {
-              try {
-                const found = await listPictureVoByPageUsingPost({
-                  current: 1,
-                  pageSize: 6,
-                  ...search,
-                  ...(selectedSpaceId ? { spaceId: selectedSpaceId } : {}),
-                })
-                return found.data.code === 0 ? found.data.data?.records ?? [] : []
-              } catch {
-                return []
-              }
-            }),
-          )
-          const uniquePictures = new Map<string | number, API.PictureVO>()
-          results.flat().forEach((picture) => {
-            if (picture.id) uniquePictures.set(picture.id, picture)
-          })
-          return {
-            id: `${group.id ?? index + 1}-${index}`,
-            name: group.name || `推荐方向 ${index + 1}`,
-            pictures: [...uniquePictures.values()].slice(0, 6),
-          }
+    const res = await assistantChatUsingPost({
+      query: content,
+      spaceId: selectedSpaceId,
+    })
+    if (res.data.code === 0 && res.data.data) {
+      const data = res.data.data
+      reply = data.reply || '我已经整理好了，请查看下面的结果。'
+      planSource = data.planSource
+      task = data.task
+      const groups = (data.groups ?? []).map(
+        (group, index): PictureResultGroup => ({
+          id: `${group.id ?? index + 1}-${index}`,
+          name: group.name || `推荐方向 ${index + 1}`,
+          rationale: group.rationale,
+          keywords: group.keywords,
+          coverage: group.coverage,
+          pictures: group.pictures ?? [],
         }),
       )
-      resultGroups = fetchedGroups.filter((group) => group.pictures.length)
-      reply = resultGroups.length
-        ? '我根据你的需求，整理了几个适合的视觉方向。看看这些图片里有没有你喜欢的灵感。'
-        : '暂时没有找到合适的图片。你可以换个主题或画面描述再试试。'
+      resultGroups = groups.length ? groups : undefined
+      archiveProposal = data.archiveProposal
     } else {
-      const res = await agentChatUsingPost({
-        message: content,
-        spaceId: selectedSpaceId,
-      })
-      reply = res.data.code === 0
-        ? res.data.data || '我已经收到你的消息，还想了解更多的话可以接着告诉我。'
-        : `这次没有处理成功。${res.data.message ? ` ${res.data.message}` : '请稍后再试。'}`
+      reply = `这次没有处理成功。${res.data.message ? ` ${res.data.message}` : '请稍后再试。'}`
     }
-  } catch {
-    reply = '刚才没有顺利完成，请稍后再试一次。'
+  } catch (error: any) {
+    reply = `刚才没有顺利完成，请稍后再试一次。${
+      error?.response?.data?.message ? ` ${error.response.data.message}` : ''
+    }`
   } finally {
     const target = conversations.value.find((item) => item.id === conversationId)
     if (target) {
@@ -586,13 +669,117 @@ const send = async () => {
         id: Date.now() + Math.floor(Math.random() * 1000),
         role: 'assistant',
         content: reply,
+        query: content,
+        task,
+        planSource,
+        spaceId: selectedSpaceId,
         resultGroups,
+        archiveProposal,
         time: dayjs().format('HH:mm'),
       })
       target.updatedAt = Date.now()
     }
     pending.value = false
     scrollToBottom()
+  }
+}
+
+// ---------- 保存配图方案到设计方案库 ----------
+// 旧版本历史对话里的助手消息没有记录 query，回退取上一条用户消息作为原始需求
+const resolvePlanQuery = (msg: ChatMessage) => {
+  if (msg.query) {
+    return msg.query
+  }
+  const list = messages.value
+  const index = list.findIndex((item) => item.id === msg.id)
+  if (index < 0) {
+    return ''
+  }
+  for (let i = index - 1; i >= 0; i--) {
+    if (list[i].role === 'user' && list[i].content) {
+      return list[i].content
+    }
+  }
+  return ''
+}
+
+const savePlan = async (msg: ChatMessage) => {
+  const query = resolvePlanQuery(msg)
+  if (!query || !msg.resultGroups?.length || msg.saved || savingMsgId.value !== null) {
+    return
+  }
+  if (!loginUserStore.loginUser.id) {
+    message.warning('请先登录后再保存设计方案')
+    router.push('/user/login?redirect=/assistant')
+    return
+  }
+  savingMsgId.value = msg.id
+  try {
+    const res = await saveDesignPlanUsingPost({
+      query,
+      title: query,
+      summary: msg.content,
+      planSource: msg.planSource,
+      spaceId: msg.spaceId ?? currentConversation.value?.spaceId,
+      groups: msg.resultGroups.map((group, index) => ({
+        // 展示用的分组 id 是「序号-索引」字符串，后端 AssistantPlanGroup.id 为整型
+        id: index + 1,
+        name: group.name,
+        rationale: group.rationale,
+        keywords: group.keywords,
+        coverage: group.coverage,
+        pictures: group.pictures,
+      })),
+    })
+    if (res.data.code === 0) {
+      msg.saved = true
+      message.success('已保存到设计方案库')
+    } else {
+      message.error(res.data.message || '保存失败，请重试')
+    }
+  } catch {
+    message.error('保存失败，请稍后重试')
+  } finally {
+    savingMsgId.value = null
+  }
+}
+
+// ---------- 整理方案确认执行 ----------
+const confirmArchive = async (msg: ChatMessage) => {
+  const proposalId = msg.archiveProposal?.proposalId
+  if (!proposalId || confirmingProposalId.value) {
+    return
+  }
+  const conversationId = currentConversationId.value
+  confirmingProposalId.value = proposalId
+  try {
+    const res = await confirmArchiveUsingPost({ proposalId })
+    if (res.data.code === 0 && res.data.data) {
+      const result = res.data.data
+      const conversation = conversations.value.find((item) => item.id === conversationId)
+      const target = conversation?.messages.find((item) => item.id === msg.id)
+      if (target) {
+        target.archiveConfirmed = true
+        target.archiveSummary = `已执行分类，共调整 ${result.archivedCount ?? 0} 张图片。`
+      }
+      if (conversation) {
+        conversation.messages.push({
+          id: Date.now() + Math.floor(Math.random() * 1000),
+          role: 'assistant',
+          content: `已按整理方案完成分类，共调整 ${result.archivedCount ?? 0} 张图片。`,
+          time: dayjs().format('HH:mm'),
+        })
+        conversation.updatedAt = Date.now()
+      }
+      message.success('分类已执行')
+      scrollToBottom()
+    } else {
+      message.error(res.data.message || '执行分类失败，请重试')
+    }
+  } catch {
+    message.error('执行分类失败，请稍后重试')
+  } finally {
+    confirmingProposalId.value = ''
   }
 }
 
@@ -653,7 +840,24 @@ onMounted(() => {
   flex: none;
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
   margin-bottom: 8px;
+}
+
+.plan-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.plan-actions__saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #245f55;
 }
 
 .space-select {
@@ -707,17 +911,12 @@ onMounted(() => {
   flex-direction: row-reverse;
 }
 
-.msg__avatar {
-  flex: none;
-  padding-top: 2px;
-}
-
 .msg__body {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  max-width: min(820px, calc(100% - 42px));
+  max-width: min(820px, 100%);
 }
 
 .msg--user .msg__body {
@@ -784,6 +983,149 @@ onMounted(() => {
   font-weight: 500;
 }
 
+.result-group__rationale {
+  margin: -4px 0 8px;
+  color: var(--ink-3, var(--ink-4));
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.result-group__keywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.result-group__keyword {
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: rgba(52, 125, 112, 0.09);
+  color: #245f55;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* 整理方案：预览 + 确认执行 */
+.archive-proposal {
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--line-glass);
+  border-radius: 10px;
+  background: rgba(255, 254, 250, 0.92);
+}
+
+.archive-proposal.is-done {
+  opacity: 0.86;
+}
+
+.archive-proposal__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.archive-proposal__meta {
+  color: var(--ink-4);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.archive-proposal__categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.archive-proposal__category {
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: rgba(52, 125, 112, 0.09);
+  color: #245f55;
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.archive-proposal__items {
+  display: grid;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.archive-proposal__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 8px;
+  background: rgba(247, 247, 242, 0.85);
+}
+
+.archive-proposal__item img {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.archive-proposal__item-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.archive-proposal__item-body b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+}
+
+.archive-proposal__item-body small {
+  overflow: hidden;
+  color: var(--ink-4);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archive-proposal__target {
+  color: #245f55;
+  font-weight: 600;
+}
+
+.archive-proposal__footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.archive-proposal__summary {
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.result-group__empty {
+  padding: 14px 8px;
+  border-radius: 8px;
+  background: rgba(247, 247, 242, 0.85);
+  color: var(--ink-4);
+  font-size: 11.5px;
+  text-align: center;
+}
+
 .result-group__grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
@@ -813,19 +1155,35 @@ onMounted(() => {
   transform: scale(1.045);
 }
 
-.result-card__name {
+.result-card__meta {
   position: absolute;
   right: 0;
   bottom: 0;
   left: 0;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   padding: 18px 8px 7px;
-  background: linear-gradient(transparent, rgba(39, 49, 44, 0.72));
+  background: linear-gradient(transparent, rgba(39, 49, 44, 0.8));
   color: #fffefa;
-  font-size: 10px;
   text-align: left;
+}
+
+.result-card__name,
+.result-card__reason {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.result-card__name {
+  font-size: 10px;
+}
+
+.result-card__reason {
+  font-size: 9px;
+  line-height: 1.35;
+  opacity: 0.86;
 }
 
 /* 思考中 */
@@ -1295,7 +1653,7 @@ onMounted(() => {
   }
 
   .msg__body {
-    max-width: calc(100% - 38px);
+    max-width: 100%;
   }
 
   .result-group__grid {

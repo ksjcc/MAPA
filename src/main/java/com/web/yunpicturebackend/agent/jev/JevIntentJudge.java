@@ -55,8 +55,13 @@ public class JevIntentJudge implements IntentJudge {
     }
 
     long start = System.nanoTime();
+    log.info("[Jev] 开始意图判断 query={} model={} baseUrl={}",
+        StrUtil.maxLength(query, 200), properties.getModel(), properties.getBaseUrl());
     JevAnswers answers = client.ask(query, buildQuestions());
     long latencyMs = (System.nanoTime() - start) / 1_000_000L;
+    if (log.isDebugEnabled()) {
+      log.debug("[Jev] 原始答案 {}", answers);
+    }
     return toJudgement(answers, latencyMs);
   }
 
@@ -67,8 +72,13 @@ public class JevIntentJudge implements IntentJudge {
     Map<String, JevQuestion> questions = new LinkedHashMap<>();
 
     Map<String, String> taskCriteria = new LinkedHashMap<>();
-    taskCriteria.put("SEARCH", "想找、想搜、想要某些图片素材，包括描述一个氛围、场景或物体来找配图");
-    taskCriteria.put("ANALYZE", "想弄清楚某张已有图片里有什么，包括识别、描述、评价图片内容");
+    taskCriteria.put("FIND",
+        "明确要直接找一张或几张具体的图片，核心动词是「找 / 搜 / 查 / 搜索 / 来一张 / 给我一张」，"
+            + "例如「帮我找一张苹果的图片」「搜索几张猫咪的照片」；用户只想看到图片结果，没有要求多组方案、设计方向或灵感");
+    taskCriteria.put("SEARCH",
+        "想要配图方案、多个配图方向或灵感推荐，例如「帮我做一套秋天海报的配图方案」「给我几个秋天氛围的配图方向」"
+            + "「推荐一些适合咖啡品牌公众号封面的素材」；不是只要一张具体图片");
+    taskCriteria.put("ANALYZE", "想弄清楚某张已有图片里有什么，包括识别、描述、评价图片内容；不是在图库里找新图片");
     taskCriteria.put("ARCHIVE", "想把已有图片按某个维度分类、整理、归档");
     taskCriteria.put("CHITCHAT", "与找图、看图、整理图无关的话，包括打招呼、问系统能做什么");
     questions.put(IntentTaxonomy.Q_TASK,
@@ -80,12 +90,12 @@ public class JevIntentJudge implements IntentJudge {
     specificityCriteria.put("CONCRETE", "只点名具体物体，没有氛围或风格描述");
     questions.put(IntentTaxonomy.Q_SPECIFICITY,
         JevQuestion.choice(
-            "把这条消息当作找图需求来看，它有多具体？若不是找图需求，忽略本题并选 CONCRETE。",
+            "把这条消息当作找图/配图需求来看，它有多具体？若不是此类需求，忽略本题并选 CONCRETE。",
             specificityCriteria));
 
     questions.put(IntentTaxonomy.Q_MOOD_FAMILY,
         JevQuestion.choice(
-            "这段描述最接近哪一类视觉氛围？若不是找图需求，选 OTHER。",
+            "这段描述最接近哪一类视觉氛围？若不是找图/配图需求，选 OTHER。",
             MOOD_CRITERIA));
 
     questions.put(IntentTaxonomy.Q_MENTIONS_OBJECT,
@@ -119,7 +129,7 @@ public class JevIntentJudge implements IntentJudge {
     IntentJudgement judgement = new IntentJudgement(task, taskProbability, specificity,
         specificityProbability, moodFamily, moodProbability, mentions, answers.model(), latencyMs);
 
-    log.info("System One 意图判断 task={}({}) specificity={}({}) mood={}({}) mentionsObject={} model={} cost={}ms",
+    log.info("[Jev] 判断完成 task={}({}) specificity={}({}) mood={}({}) mentionsObject={} model={} cost={}ms",
         task, String.format("%.2f", taskProbability),
         specificity, String.format("%.2f", specificityProbability),
         moodFamily, String.format("%.2f", moodProbability),

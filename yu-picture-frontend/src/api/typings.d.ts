@@ -462,6 +462,8 @@ declare namespace API {
     aiTheme?: string
     /** AI 识别颜色（JSON 数组字符串） */
     aiColors?: string
+    /** 配图方案匹配理由（仅方案/助手检索结果填充） */
+    matchReason?: string
   }
 
   type SearchPictureByColorRequest = {
@@ -786,6 +788,7 @@ declare namespace API {
     id?: number | string
     name?: string
     keywords?: string[]
+    tags?: string[]
     rationale?: string
     pictureIds?: (number | string)[]
     coverage?: string
@@ -797,11 +800,12 @@ declare namespace API {
     mustInclude?: string[]
     mustExclude?: string[]
     mood?: string
+    semanticQuery?: string
     softKeywords?: string[]
     groups?: QueryGroup[]
     expandLevel?: string
     fallback?: boolean
-    task?: 'SEARCH' | 'ANALYZE' | 'ARCHIVE' | 'CHITCHAT' | string
+    task?: 'FIND' | 'SEARCH' | 'ANALYZE' | 'ARCHIVE' | 'CHITCHAT' | string
     taskProbability?: number
     planSource?: string
   }
@@ -817,6 +821,28 @@ declare namespace API {
   }
 
   /* ------------------------------------------------------------------
+   * 配图方案统一检索（/plan/search）
+   * 智能搜索页、空间详情页语句查找与配图灵感助手共用同一套引擎
+   * ---------------------------------------------------------------- */
+  type PlanSearchRequest = {
+    query?: string
+    spaceId?: number | string
+    folderIds?: (number | string)[]
+    nullFolderId?: boolean
+  }
+
+  type PlanSearchResponse = {
+    intent?: SearchIntent
+    groups?: AssistantPlanGroup[]
+  }
+
+  type BaseResponsePlanSearchResponse_ = {
+    code?: number
+    data?: PlanSearchResponse
+    message?: string
+  }
+
+  /* ------------------------------------------------------------------
    * AI 智能助手（/agent/chat）
    * ---------------------------------------------------------------- */
   type AgentRequest = {
@@ -827,6 +853,144 @@ declare namespace API {
   type BaseResponseString_ = {
     code?: number
     data?: string
+    message?: string
+  }
+
+  /* ------------------------------------------------------------------
+   * 配图灵感助手（/assistant/chat、/assistant/archive/confirm）
+   * 与后端 AssistantChatResponse / ArchiveProposalVO / ArchiveResult 保持一致
+   * ---------------------------------------------------------------- */
+  type AssistantChatRequest = {
+    query?: string
+    spaceId?: number | string
+  }
+
+  type AssistantPlanGroup = {
+    id?: number | string
+    name?: string
+    rationale?: string
+    keywords?: string[]
+    tags?: string[]
+    coverage?: string
+    pictures?: PictureVO[]
+  }
+
+  type ArchiveProposalItem = {
+    pictureId?: number | string
+    pictureName?: string
+    pictureUrl?: string
+    tags?: string[]
+    currentCategory?: string
+    targetCategory?: string
+  }
+
+  type ArchiveProposal = {
+    proposalId?: string
+    spaceId?: number | string
+    userRequirement?: string
+    categoryDimension?: string
+    categories?: string[]
+    totalPictures?: number
+    categorySummary?: Record<string, number>
+    items?: ArchiveProposalItem[]
+    expireAt?: number
+  }
+
+  type AssistantChatResponse = {
+    task?: string
+    taskProbability?: number
+    planSource?: string
+    reply?: string
+    intent?: SearchIntent
+    groups?: AssistantPlanGroup[]
+    archiveProposal?: ArchiveProposal
+  }
+
+  type BaseResponseAssistantChatResponse_ = {
+    code?: number
+    data?: AssistantChatResponse
+    message?: string
+  }
+
+  type ArchiveConfirmRequest = {
+    proposalId?: string
+  }
+
+  type ArchivePictureRecord = {
+    pictureId?: number | string
+    pictureName?: string
+    fromCategory?: string
+    toCategory?: string
+  }
+
+  type ArchiveResult = {
+    spaceId?: number | string
+    userRequirement?: string
+    categoryDimension?: string
+    categories?: string[]
+    totalPictures?: number
+    archivedCount?: number
+    categorySummary?: Record<string, number>
+    records?: ArchivePictureRecord[]
+  }
+
+  type BaseResponseArchiveResult_ = {
+    code?: number
+    data?: ArchiveResult
+    message?: string
+  }
+
+  /* ------------------------------------------------------------------
+   * 设计方案库（/design-plan/*）
+   * 保存助手回复中的多组配图方案，供后续查看与复用
+   * ---------------------------------------------------------------- */
+  type DesignPlanSaveRequest = {
+    query?: string
+    title?: string
+    summary?: string
+    planSource?: string
+    spaceId?: number | string
+    groups?: AssistantPlanGroup[]
+  }
+
+  type DesignPlanQueryRequest = {
+    current?: number
+    pageSize?: number
+    searchText?: string
+  }
+
+  type DesignPlanVO = {
+    id?: number | string
+    userId?: number | string
+    title?: string
+    query?: string
+    summary?: string
+    planSource?: string
+    spaceId?: number | string
+    groupCount?: number
+    pictureCount?: number
+    groups?: AssistantPlanGroup[]
+    createTime?: string
+    updateTime?: string
+  }
+
+  type PageDesignPlanVO_ = {
+    current?: number
+    pages?: number
+    records?: DesignPlanVO[]
+    size?: number
+    total?: number
+  }
+
+  type BaseResponseDesignPlanVO_ = {
+    code?: number
+    data?: DesignPlanVO
+    message?: string
+  }
+
+  type BaseResponsePageDesignPlanVO_ = {
+    code?: number
+    data?: PageDesignPlanVO_
     message?: string
   }
 }

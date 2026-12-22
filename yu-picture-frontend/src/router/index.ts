@@ -133,9 +133,15 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/assistant',
-    name: 'AI 智能助手',
+    name: '配图灵感助手',
     component: () => import('@/pages/AssistantPage.vue'),
-    meta: { title: 'AI 智能助手' },
+    meta: { title: '配图灵感助手' },
+  },
+  {
+    path: '/design-plan',
+    name: '设计方案库',
+    component: () => import('@/pages/DesignPlanPage.vue'),
+    meta: { title: '设计方案库' },
   },
 ]
 

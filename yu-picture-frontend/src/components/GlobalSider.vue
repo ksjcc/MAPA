@@ -6,6 +6,14 @@
         <span class="ws-item__icon"><UserOutlined /></span>
         <span class="ws-item__text">我的空间</span>
       </router-link>
+      <router-link
+        to="/design-plan"
+        class="ws-item"
+        :class="{ 'is-active': route.path === '/design-plan' }"
+      >
+        <span class="ws-item__icon"><BookOutlined /></span>
+        <span class="ws-item__text">设计方案库</span>
+      </router-link>
     </div>
 
     <div class="workspace__section">
@@ -24,7 +32,7 @@
     <div class="workspace__promo" @click="router.push('/assistant')">
       <div class="workspace__promo-glow" />
       <span class="workspace__promo-badge">AI</span>
-      <div class="workspace__promo-title">灵感配图助手</div>
+      <div class="workspace__promo-title">配图灵感助手</div>
       <div class="workspace__promo-desc">聊聊你的主题，为你挑选合适的素材</div>
       <span class="workspace__promo-link">立即体验 <ArrowRightOutlined /></span>
     </div>
@@ -35,6 +43,7 @@ import { onMounted, onUnmounted, ref, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowRightOutlined,
+  BookOutlined,
   TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons-vue'

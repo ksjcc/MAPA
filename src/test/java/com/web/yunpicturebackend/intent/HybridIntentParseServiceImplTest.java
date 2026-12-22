@@ -101,6 +101,17 @@ class HybridIntentParseServiceImplTest {
   }
 
   @Test
+  @DisplayName("直接找图 FIND 与配图方案同为检索任务，不进入非检索路由")
+  void findTaskUsesSearchPipeline() {
+    IntentJudgement judgement = judgement(Task.FIND, 0.95D, Specificity.CONCRETE, 0.9D,
+        MoodFamily.OTHER, 0.2D, true);
+    SearchIntent intent = service(judgement).parse("帮我找一张苹果的图片");
+
+    assertTrue(llmCalled.get());
+    assertEquals("FIND", intent.getTask());
+  }
+
+  @Test
   @DisplayName("判断层抛异常：静默降级到 LLM，不影响主链路")
   void judgeFailureDegradesSilently() {
     IntentJudge broken = query -> {

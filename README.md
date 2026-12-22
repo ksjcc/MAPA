@@ -172,7 +172,7 @@ $env:ALIYUN_OSS_HOST              = "https://你的Bucket.oss-cn-hangzhou.aliyun
 $env:DASHSCOPE_API_KEY     = "sk-xxx"   # qwen2.5-vl-72b-instruct
 $env:OPENAI_API_KEY        = "sk-xxx"   # local profile 下作为 DeepSeek key
 $env:ALIYUN_AI_API_KEY     = "sk-xxx"   # 可选
-$env:TYPESAFE_API_KEY      = ""         # Jev 意图判断，默认关闭
+$env:TYPESAFE_API_KEY      = "你的 TypeSafe Key"  # Jev 意图判断；未配置时 hybrid 自动回落到 LLM
 ```
 
 ---
@@ -251,9 +251,9 @@ python app.py
 
 ## 九、后端模块速览
 
-- **Controller**：`PictureController`（图片 CRUD/上传/审核/以图搜图）、`SpaceController`/`SpaceUserController`（空间与成员）、`SpaceAnalyzeController`（六类分析）、`PlanController`（AI 配图方案）、`agent/controller/AgentController`（AI 助手）、`UserController`、`FileController`、`MainController`
+- **Controller**：`PictureController`（图片 CRUD/上传/审核/以图搜图）、`SpaceController`/`SpaceUserController`（空间与成员）、`SpaceAnalyzeController`（六类分析）、`PlanController`（配图方案解析与检索：`/plan/parse`、`/plan/search`）、`AssistantController`（配图灵感助手统一入口：找图配方案 / 整理方案确认后执行）、`DesignPlanController`（设计方案库：保存/分页/查看/删除用户保存的配图方案）、`agent/controller/AgentController`（通用 AI 助手）、`UserController`、`FileController`、`MainController`
 - **manager**：阿里云 OSS 存储、WebSocket 协同编辑（Disruptor 分发）、`PictureShardingAlgorithm` 分表算法、`vector`（Milvus 读写与异步向量化）
-- **agent**：意图解析（LLM / hybrid）、Milvus 检索、LangChain4j 工具调用（搜索/推荐/分析/归档）
+- **agent**：配图方案引擎（规则/词典骨架 + 文本大模型补充标签方案 + 代码校验 + 标签初筛 + 向量/全文兜底 + 已有 AI 字段排序与匹配理由）、意图解析（LLM / hybrid，Jev 四维判断 + 词典 + LLM 回落；规则层把「找/搜/查一张图片」强化为直接找图 FIND，与多组配图方案 SEARCH 区分）、基于图片标签的整理分类、Milvus 检索、LangChain4j 工具调用（搜索/推荐/分析/归档）
 - **分表**：`picture` 按 `spaceId` 动态分表（`picture_1`、`picture_2`…），只在非 `local` profile 生效
 
 ---

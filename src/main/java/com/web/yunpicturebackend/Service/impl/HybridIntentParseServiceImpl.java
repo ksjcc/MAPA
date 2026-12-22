@@ -93,8 +93,10 @@ public class HybridIntentParseServiceImpl implements IntentParseService {
       return attach(llmIntentParseService.parse(query), judgement, PlanSource.LLM);
     }
 
-    // 非检索任务不该走检索管线，也不该花一次 LLM 调用
-    if (judgement.task() != Task.SEARCH) {
+    // 非检索任务不该走检索管线，也不该花一次 LLM 调用。
+    // 产品语义里 ANALYZE 同样是「根据描述找图给配图方案」，FIND 是直接找图，均走检索意图扩写。
+    if (judgement.task() != Task.SEARCH && judgement.task() != Task.ANALYZE
+        && judgement.task() != Task.FIND) {
       return routeIntent(query, judgement);
     }
 

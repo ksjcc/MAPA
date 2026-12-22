@@ -98,6 +98,8 @@ public class IntentParseServiceImpl implements IntentParseService {
 
       7. softKeywords：只放用户没提、但和氛围相关、可有可无的具象名词，最多4个。
 
+      8. 你只生成检索意图，不展示图片；不要输出图片列表、图片 URL、图片名称或图片数量，也不要编造图库中不存在的画面，是否有对应素材由系统真实检索决定。
+
       【输出格式】严格返回 JSON，不要 markdown 代码块，不要任何解释文字：
 
       {"intent":"一句话复述用户需求","mustInclude":[],"mustExclude":[],"mood":"","expandLevel":"NONE","softKeywords":[],"groups":[{"name":"分组名","keywords":["词1","词2"],"rationale":"为什么这么分组"}]}

@@ -16,10 +16,11 @@ public class AiConfig {
   @Bean
   @Qualifier("agentChatModel")
   public ChatLanguageModel agentChatModel(
-      @Value("${langchain4j.deepseek.api-key}") String apiKey,
-      @Value("${langchain4j.deepseek.base-url}") String baseUrl,
-      @Value("${langchain4j.deepseek.model-name}") String modelName,
-      @Value("${langchain4j.deepseek.temperature:0.7}") Double temperature) {
+      @Value("${langchain4j.qwen-vl.api-key}") String apiKey,
+      @Value("${langchain4j.qwen-vl.base-url}") String baseUrl,
+      @Value("${langchain4j.qwen-vl.model-name}") String modelName,
+      @Value("${langchain4j.qwen-vl.temperature:0.2}") Double temperature) {
+    // 文本对话统一复用通义千问配置，不再要求单独的 DeepSeek key
     return OpenAiChatModel.builder()
         .apiKey(apiKey)
         .baseUrl(baseUrl)
@@ -45,10 +46,10 @@ public class AiConfig {
 
   @Bean
   public StreamingChatLanguageModel streamingChatLanguageModel(
-      @Value("${langchain4j.deepseek.api-key}") String apiKey,
-      @Value("${langchain4j.deepseek.base-url}") String baseUrl,
-      @Value("${langchain4j.deepseek.model-name}") String modelName,
-      @Value("${langchain4j.deepseek.temperature:0.7}") Double temperature) {
+      @Value("${langchain4j.qwen-vl.api-key}") String apiKey,
+      @Value("${langchain4j.qwen-vl.base-url}") String baseUrl,
+      @Value("${langchain4j.qwen-vl.model-name}") String modelName,
+      @Value("${langchain4j.qwen-vl.temperature:0.2}") Double temperature) {
     return OpenAiStreamingChatModel.builder()
         .apiKey(apiKey)
         .baseUrl(baseUrl)

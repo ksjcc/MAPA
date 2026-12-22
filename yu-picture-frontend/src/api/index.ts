@@ -11,6 +11,8 @@ import * as spaceUserController from './spaceUserController'
 import * as userController from './userController'
 import * as planController from './planController'
 import * as agentController from './agentController'
+import * as assistantController from './assistantController'
+import * as designPlanController from './designPlanController'
 export default {
   fileController,
   mainController,
@@ -21,4 +23,6 @@ export default {
   userController,
   planController,
   agentController,
+  assistantController,
+  designPlanController,
 }

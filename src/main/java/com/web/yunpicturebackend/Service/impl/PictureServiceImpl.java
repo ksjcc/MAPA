@@ -138,12 +138,130 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture> impl
 
   @Override
   public List<Long> searchIds(String query, int topN) {
-    // 路1：视觉语义
-    List<Long> visual = milvusmanager.searchIds(embeddingApi.textEmbedding(query), 50);
-    // 路2：OCR/文本
-    List<Long> text = pictureMapper.searchByFulltext(query, 50);
+    return searchIds(query, topN, null);
+  }
+
+  @Override
+  public List<Long> searchIds(String query, int topN,
+      com.web.yunpicturebackend.agent.plan.PlanScope scope) {
+    if (StrUtil.isBlank(query) || topN <= 0) {
+      return java.util.Collections.emptyList();
+    }
+    String cleanQuery = query.trim();
+    // 规则拆词：LLM 不可用时也能拿到「绿色羽毛」「紫色眼圈」「鸽子」这类短词
+    List<String> terms = com.web.yunpicturebackend.agent.plan.QueryTermExtractor.extract(cleanQuery);
+    List<List<Long>> recallLists = new java.util.ArrayList<>();
+
+    // 路1：视觉语义（Milvus 不可用时独立降级）
+    try {
+      int vectorTopK = scope == null ? 50 : 200;
+      List<Long> vectorIds = filterIdsByScope(
+          milvusmanager.searchIds(embeddingApi.textEmbedding(cleanQuery), vectorTopK), scope);
+      log.info("[检索] 向量召回 query={} scope={} -> {} 条",
+          StrUtil.maxLength(cleanQuery, 100), scope == null ? "ALL" : scope.spaceId(),
+          vectorIds.size());
+      recallLists.add(vectorIds);
+    } catch (Exception e) {
+      log.warn("[检索] 向量语义召回不可用，跳过该路 query={} error={}",
+          StrUtil.maxLength(cleanQuery, 100), e.getMessage(), e);
+    }
+
+    // 路2：全文召回（BOOLEAN MODE + 规则拆词，避免自然语言模式 50% 阈值和整句 LIKE 的问题）
+    String fulltextQuery =
+        com.web.yunpicturebackend.agent.plan.QueryTermExtractor.buildBooleanFulltextQuery(terms);
+    if (StrUtil.isNotBlank(fulltextQuery)) {
+      try {
+        List<Long> fulltextIds = filterIdsByScope(
+            pictureMapper.searchByFulltext(fulltextQuery, 200), scope);
+        log.info("[检索] 全文召回 query={} fulltext={} scope={} -> {} 条",
+            StrUtil.maxLength(cleanQuery, 100), StrUtil.maxLength(fulltextQuery, 120),
+            scope == null ? "ALL" : scope.spaceId(), fulltextIds.size());
+        recallLists.add(fulltextIds);
+      } catch (Exception e) {
+        log.warn("[检索] 全文召回不可用，跳过该路 query={} error={}",
+            StrUtil.maxLength(cleanQuery, 100), e.getMessage(), e);
+      }
+    }
+
+    // 路3：短关键词 LIKE 兜底（不依赖 Milvus / 全文索引，覆盖所有文本字段）
+    if (CollUtil.isNotEmpty(terms)) {
+      try {
+        List<Long> keywordIds = searchIdsByTerms(terms, scope, 100);
+        log.info("[检索] 关键词文本召回 terms={} scope={} -> {} 条",
+            terms, scope == null ? "ALL" : scope.spaceId(), keywordIds.size());
+        recallLists.add(keywordIds);
+      } catch (Exception e) {
+        log.warn("[检索] 关键词文本召回失败，跳过该路 terms={} error={}", terms, e.getMessage(), e);
+      }
+    }
+
+    if (recallLists.isEmpty()) {
+      return java.util.Collections.emptyList();
+    }
     // 融合
-    return rrf(List.of(visual, text), topN);
+    return rrf(recallLists, topN);
+  }
+
+  /**
+   * 按检索范围过滤召回 id。向量库只有 id + embedding，不带空间/目录信息，
+   * 所以必须在数据库里按范围二次过滤，否则其它空间的结果会挤占 topN 名额。
+   */
+  private List<Long> filterIdsByScope(List<Long> ids,
+      com.web.yunpicturebackend.agent.plan.PlanScope scope) {
+    if (CollUtil.isEmpty(ids)) {
+      return java.util.Collections.emptyList();
+    }
+    List<Long> distinct = ids.stream()
+        .filter(Objects::nonNull)
+        .distinct()
+        .toList();
+    if (scope == null || distinct.isEmpty()) {
+      return distinct;
+    }
+    LambdaQueryWrapper<Picture> wrapper = new LambdaQueryWrapper<>();
+    wrapper.select(Picture::getId);
+    wrapper.in(Picture::getId, distinct);
+    com.web.yunpicturebackend.agent.plan.PlanScopeSupport.applyScope(wrapper, scope);
+    Set<Long> allowed = this.list(wrapper).stream()
+        .map(Picture::getId)
+        .filter(Objects::nonNull)
+        .collect(Collectors.toSet());
+    return distinct.stream().filter(allowed::contains).toList();
+  }
+
+  /**
+   * 用规则拆出的短关键词做多字段 OR LIKE，作为向量/全文都不可用时的最后一路召回。
+   */
+  private List<Long> searchIdsByTerms(List<String> terms,
+      com.web.yunpicturebackend.agent.plan.PlanScope scope, int limit) {
+    LambdaQueryWrapper<Picture> wrapper = new LambdaQueryWrapper<>();
+    wrapper.select(Picture::getId);
+    if (scope != null) {
+      com.web.yunpicturebackend.agent.plan.PlanScopeSupport.applyScope(wrapper, scope);
+    }
+    wrapper.and(w -> {
+      for (int i = 0; i < terms.size(); i++) {
+        if (i > 0) {
+          w.or();
+        }
+        String term = terms.get(i);
+        w.nested(q -> q.like(Picture::getName, term)
+            .or().like(Picture::getIntroduction, term)
+            .or().like(Picture::getCategory, term)
+            .or().like(Picture::getTags, term)
+            .or().like(Picture::getAiTags, term)
+            .or().like(Picture::getAiDescription, term)
+            .or().like(Picture::getAiScene, term)
+            .or().like(Picture::getAiTheme, term)
+            .or().like(Picture::getAiOcrText, term)
+            .or().like(Picture::getAiColors, term));
+      }
+    });
+    wrapper.last("LIMIT " + limit);
+    return this.list(wrapper).stream()
+        .map(Picture::getId)
+        .filter(Objects::nonNull)
+        .toList();
   }
 
   private List<Long> rrf(List<List<Long>> lists, int topN) {

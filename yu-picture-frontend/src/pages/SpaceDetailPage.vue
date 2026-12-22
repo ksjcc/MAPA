@@ -309,7 +309,7 @@ import {
   listPictureVoByPageUsingPost,
   searchPictureByColorUsingPost,
 } from '@/api/pictureController.ts'
-import { parseIntentUsingPost } from '@/api/planController.ts'
+import { searchPlanUsingPost } from '@/api/planController.ts'
 import {
   addFolderUsingPost,
   deleteFolderUsingPost,
@@ -644,66 +644,31 @@ const fetchData = async () => {
   }
 }
 
-// 语句查找：先解析意图，再在各检索方向内按当前目录范围查询并合并去重
+// 语句查找：走后端统一方案引擎（标签方案 → 标签初筛 → 向量兜底 → 已有 AI 字段排序）
 const runSentenceSearch = async (text: string) => {
   loading.value = true
   activeColor.value = ''
   sentenceSearchError.value = ''
   try {
-    let keywords: string[] = []
-    try {
-      const parsed = await parseIntentUsingPost({ query: text })
-      if (parsed.data.code === 0 && parsed.data.data) {
-        const intent = parsed.data.data
-        const keywordSet = new Set<string>()
-        intent.mustInclude?.filter(Boolean).forEach((keyword) => keywordSet.add(keyword))
-        intent.groups
-          ?.slice(0, 3)
-          .forEach((group) => {
-            group.keywords
-              ?.filter(Boolean)
-              .slice(0, 3)
-              .forEach((keyword) => keywordSet.add(keyword))
-          })
-        keywords = [...keywordSet]
-      }
-    } catch {
-      // 意图解析不可用时，回退为按原语句直接查询
-    }
-    if (!keywords.length) {
-      keywords = [text]
-    }
-    keywords = keywords.slice(0, 6)
     const scope = searchScope()
-    const fetched = await Promise.all(
-      keywords.map(async (keyword) => {
-        const searches: API.PictureQueryRequest[] = [
-          { searchText: keyword },
-          { tags: [keyword] },
-        ]
-        const results = await Promise.all(
-          searches.map(async (search) => {
-            try {
-              const res = await listPictureVoByPageUsingPost({
-                current: 1,
-                pageSize: 36,
-                ...search,
-                ...scope,
-              })
-              return res.data.code === 0 ? res.data.data?.records ?? [] : []
-            } catch {
-              return []
-            }
-          }),
-        )
-        return results.flat()
-      }),
-    )
-    const unique = new Map<string | number, API.PictureVO>()
-    fetched.flat().forEach((picture) => {
-      if (picture.id) unique.set(picture.id, picture)
+    const res = await searchPlanUsingPost({
+      query: text,
+      spaceId: scope.spaceId,
+      folderIds: scope.folderIds,
+      nullFolderId: scope.nullFolderId,
     })
-    dataList.value = [...unique.values()].slice(0, 60)
+    if (res.data.code !== 0 || !res.data.data) {
+      throw new Error(res.data.message || '语句查找失败')
+    }
+    const unique = new Map<string | number, API.PictureVO>()
+    ;(res.data.data.groups ?? []).forEach((group) => {
+      ;(group.pictures ?? []).forEach((picture) => {
+        if (picture.id && !unique.has(picture.id)) {
+          unique.set(picture.id, picture)
+        }
+      })
+    })
+    dataList.value = [...unique.values()]
     total.value = dataList.value.length
     if (!dataList.value.length) {
       sentenceSearchError.value = '当前目录下没有找到匹配的图片'

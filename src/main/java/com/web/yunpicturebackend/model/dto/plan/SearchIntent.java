@@ -49,6 +49,12 @@ public class SearchIntent implements Serializable {
   private String mood;
 
   /**
+   * 给向量/全文语义检索使用的自然语言查询（可由文本大模型改写，失败时为原始输入）。
+   * 注意：它只用于语义召回，不允许作为 SQL LIKE 的整句关键词。
+   */
+  private String semanticQuery;
+
+  /**
    * 软关键词：LLM 补充的、可选的相关具象名词
    */
   private List<String> softKeywords = new ArrayList<>();
@@ -70,9 +76,10 @@ public class SearchIntent implements Serializable {
   private Boolean fallback = false;
 
   /**
-   * 意图类别：SEARCH（找图）/ ANALYZE（看图）/ ARCHIVE（整理）/ CHITCHAT（闲聊）。
+   * 意图类别：FIND（直接找图，如「找一张苹果的图片」）/ SEARCH（配图方案，多组方向）/
+   * ANALYZE（按描述找图配方案，与 SEARCH 共用执行链路）/ ARCHIVE（整理）/ CHITCHAT（闲聊）。
    * <p>
-   * 由判断层（Jev）给出，供上层做工具路由；只走纯 LLM 解析时保持默认值 SEARCH。
+   * 由判断层（Jev + 规则强化）给出，供上层做工具路由；只走纯 LLM 解析时保持默认值 SEARCH。
    */
   private String task = "SEARCH";
 

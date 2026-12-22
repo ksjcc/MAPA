@@ -122,6 +122,7 @@ import { message } from 'ant-design-vue'
 import {
   AppstoreOutlined,
   BarChartOutlined,
+  BookOutlined,
   DownOutlined,
   HomeOutlined,
   LogoutOutlined,
@@ -142,6 +143,7 @@ const loginUserStore = useLoginUserStore()
 const navItems = [
   { path: '/gallery', label: '公共图库', icon: HomeOutlined },
   { path: '/assistant', label: '智能助手', icon: MessageOutlined, badge: 'AI' },
+  { path: '/design-plan', label: '设计方案库', icon: BookOutlined },
 ]
 
 const isAdmin = computed(() => loginUserStore.loginUser.userRole === 'admin')

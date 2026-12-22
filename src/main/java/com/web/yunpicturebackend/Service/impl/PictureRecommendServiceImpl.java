@@ -50,7 +50,8 @@ public class PictureRecommendServiceImpl implements PictureRecommendService {
       要求：
       1. 只返回 JSON
       2. searchText 不超过 30 个字
-      3. 不要输出解释
+      3. 只能改写检索词，不能添加用户没有提到、图库中也不存在的物体、场景或人物
+      4. 不要输出解释，不要输出图片列表或图片 URL
       """;
   private static final String RERANK_PROMPT = """
       你要从候选图片中挑选最符合用户需求的结果。
@@ -67,9 +68,11 @@ public class PictureRecommendServiceImpl implements PictureRecommendService {
       }
 
       要求：
-      1. 只返回最符合需求的 5 到 10 个 URL
-      2. 优先考虑主题、场景、风格、色彩和标签匹配度
-      3. 只返回 JSON，不要解释
+      1. 只能从上面的候选图片列表中选择，严禁输出候选列表之外的 URL、图片名或图片
+      2. 返回最符合需求的 URL，数量不超过候选列表实际数量；候选不足 5 个时按实际数量返回，不要编造
+      3. 如果候选列表为空，或者没有一张符合需求，返回 {"recommendUrls":[]}
+      4. 优先考虑主题、场景、风格、色彩和标签匹配度
+      5. 只返回 JSON，不要解释，不要编造图片
       """;
 
   private final ChatLanguageModel chatLanguageModel;
@@ -123,18 +126,25 @@ public class PictureRecommendServiceImpl implements PictureRecommendService {
               TextContent.from(RERANK_PROMPT.formatted(query, candidatePayload)))))
           .aiMessage()
           .text();
-      List<String> recommendUrls = parseRecommendUrls(response);
-      if (CollUtil.isNotEmpty(recommendUrls)) {
-        return recommendUrls.stream()
-            .distinct()
-            .limit(RECOMMEND_LIMIT)
-            .toList();
-      }
-
-      return orderedPictures.stream()
+      List<String> candidateUrls = orderedPictures.stream()
           .map(Picture::getUrl)
           .filter(StrUtil::isNotBlank)
           .distinct()
+          .toList();
+      List<String> recommendUrls = parseRecommendUrls(response);
+      if (CollUtil.isNotEmpty(recommendUrls)) {
+        // 只接受候选列表里真实存在的 URL，模型返回的其它地址一律丢弃
+        List<String> valid = recommendUrls.stream()
+            .distinct()
+            .filter(candidateUrls::contains)
+            .limit(RECOMMEND_LIMIT)
+            .toList();
+        if (CollUtil.isNotEmpty(valid)) {
+          return valid;
+        }
+      }
+
+      return candidateUrls.stream()
           .limit(RECOMMEND_LIMIT)
           .toList();
     } catch (BusinessException e) {

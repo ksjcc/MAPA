@@ -134,3 +134,6 @@ jev:
   model: jev-latest
   timeout: 3s
   max-retries: 1
+  # 可选：Jev 请求专用 HTTP 代理（例如 Clash Verge mixed-port 7897），留空/0 表示直连
+  proxy-host: ${JEV_PROXY_HOST:}
+  proxy-port: ${JEV_PROXY_PORT:0}

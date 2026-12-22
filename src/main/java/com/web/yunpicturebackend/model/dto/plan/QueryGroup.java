@@ -29,11 +29,23 @@ public class QueryGroup implements Serializable {
   private String name;
 
   /**
-   * 本组用于召回的词。
-   * 注意：这里已经包含了硬约束词（mustInclude），由 {@code IntentParseServiceImpl#normalize} 注入，
-   * 不依赖 LLM 是否听话。
+   * 本组用于关键词/文本召回的短词（软信号，不直接作为硬过滤条件）。
+   * 硬约束单独放在 SearchIntent#mustInclude / mustExclude 里，由规则层识别。
    */
   private List<String> keywords = new ArrayList<>();
+
+  /**
+   * 图库标签方案：只能使用当前检索范围真实存在的标签/场景/主题/分类词。
+   * 用于标签初筛；匹配不到词表的概念只留在 keywords 里，走向量召回。
+   */
+  private List<String> tags = new ArrayList<>();
+
+  /**
+   * 图片审美搭配 Skill 的核心主体锚点：该方向的候选图片必须同时命中全部锚点。
+   * 例如分组「儿童与动物共处」的 anchors=["儿童","动物"]，只命中「动物」的图片会被过滤。
+   * 为空表示不启用主体组合门禁（普通氛围/风格方向）。
+   */
+  private List<String> anchors = new ArrayList<>();
 
   /**
    * 为什么这么分组，用于前端展示和调试

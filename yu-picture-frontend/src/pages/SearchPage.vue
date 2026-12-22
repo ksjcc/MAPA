@@ -128,6 +128,7 @@
                   :key="picture.id"
                   type="button"
                   class="result-card"
+                  :title="picture.matchReason || picture.name || '查看图片'"
                   @click="openPicture(picture)"
                 >
                   <img
@@ -136,7 +137,12 @@
                     :alt="picture.name || '图片'"
                     loading="lazy"
                   />
-                  <span class="result-card__name">{{ picture.name || '查看图片' }}</span>
+                  <div class="result-card__meta">
+                    <span class="result-card__name">{{ picture.name || '查看图片' }}</span>
+                    <span v-if="picture.matchReason" class="result-card__reason">
+                      {{ picture.matchReason }}
+                    </span>
+                  </div>
                 </button>
               </div>
               <div v-else class="group-card__empty">这个方向暂时没有找到匹配图片</div>
@@ -202,7 +208,7 @@ import {
 import PictureList from '@/components/PictureList.vue'
 import PictureDetailModal from '@/components/PictureDetailModal.vue'
 import { listPictureVoByPageUsingPost } from '@/api/pictureController.ts'
-import { parseIntentUsingPost } from '@/api/planController.ts'
+import { searchPlanUsingPost } from '@/api/planController.ts'
 
 type SearchMode = 'sentence' | 'keyword'
 
@@ -212,6 +218,8 @@ interface SentenceGroupResult {
   name: string
   rationale?: string
   keywords: string[]
+  tags?: string[]
+  coverage?: string
   pictures: API.PictureVO[]
 }
 
@@ -282,54 +290,28 @@ const fetchSentence = async (text: string) => {
   sentenceGroups.value = []
   sentenceError.value = ''
   try {
-    const parsed = await parseIntentUsingPost({ query: text })
-    if (parsed.data.code !== 0 || !parsed.data.data) {
-      throw new Error(parsed.data.message || '语句解析失败')
+    const res = await searchPlanUsingPost({ query: text })
+    if (res.data.code !== 0 || !res.data.data) {
+      throw new Error(res.data.message || '语句搜索失败')
     }
-    const parsedIntent = parsed.data.data
-    intent.value = parsedIntent
-    const groups = parsedIntent.groups?.length
-      ? parsedIntent.groups.slice(0, 3)
-      : [{ id: 1, name: '直接检索', keywords: [text] }]
-    const results = await Promise.all(
-      groups.map(async (group, index) => {
-        const keywords = (group.keywords ?? []).filter(Boolean).slice(0, 3)
-        const queryKeywords = keywords.length ? keywords : [text]
-        const searches = queryKeywords.flatMap((keyword) => [
-          { searchText: keyword },
-          { tags: [keyword] },
-        ])
-        const fetched = await Promise.all(
-          searches.map(async (search) => {
-            try {
-              const res = await listPictureVoByPageUsingPost({
-                current: 1,
-                pageSize: 12,
-                ...search,
-              })
-              return res.data.code === 0 ? (res.data.data?.records ?? []) : []
-            } catch {
-              return []
-            }
-          }),
-        )
-        const unique = new Map<string | number, API.PictureVO>()
-        fetched.flat().forEach((picture) => {
-          if (picture.id) unique.set(picture.id, picture)
-        })
-        return {
-          id: `${group.id ?? index + 1}-${index}`,
-          index: String(index + 1).padStart(2, '0'),
-          name: group.name || `推荐方向 ${index + 1}`,
-          rationale: group.rationale,
-          keywords: queryKeywords,
-          pictures: [...unique.values()].slice(0, 8),
-        }
-      }),
-    )
-    sentenceGroups.value = results
+    const data = res.data.data
+    intent.value = data.intent
+    const groups = data.groups ?? []
+    sentenceGroups.value = groups.map((group, index) => ({
+      id: `${group.id ?? index + 1}-${index}`,
+      index: String(index + 1).padStart(2, '0'),
+      name: group.name || `推荐方向 ${index + 1}`,
+      rationale: group.rationale,
+      keywords: group.keywords ?? [],
+      tags: group.tags ?? [],
+      coverage: group.coverage,
+      pictures: group.pictures ?? [],
+    }))
+    if (!sentenceGroups.value.length) {
+      sentenceError.value = '暂时没有找到可用的配图方向，换一种说法再试试'
+    }
   } catch (e: any) {
-    sentenceError.value = e?.message ?? '语句解析失败，请稍后重试'
+    sentenceError.value = e?.message ?? '语句搜索失败，请稍后重试'
   } finally {
     loading.value = false
   }
@@ -734,19 +716,35 @@ onMounted(applyRouteQuery)
   transform: scale(1.05);
 }
 
-.result-card__name {
+.result-card__meta {
   position: absolute;
   right: 0;
   bottom: 0;
   left: 0;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
   padding: 16px 6px 5px;
-  background: linear-gradient(transparent, rgba(30, 36, 32, 0.7));
+  background: linear-gradient(transparent, rgba(30, 36, 32, 0.78));
   color: #fff;
-  font-size: 10px;
   text-align: left;
+}
+
+.result-card__name,
+.result-card__reason {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.result-card__name {
+  font-size: 10px;
+}
+
+.result-card__reason {
+  font-size: 9px;
+  line-height: 1.35;
+  opacity: 0.86;
 }
 
 .group-card__empty {

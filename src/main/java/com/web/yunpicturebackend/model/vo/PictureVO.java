@@ -164,6 +164,11 @@ public class PictureVO {
    */
   private List<String> permissionList = new ArrayList<>();
 
+  /**
+   * 配图方案匹配理由（仅方案/助手检索结果填充，由已有 AI 分析字段和标签命中生成）
+   */
+  private String matchReason;
+
   public void setPermissionList(List<String> permissionList) {
     this.permissionList = permissionList;
   }
