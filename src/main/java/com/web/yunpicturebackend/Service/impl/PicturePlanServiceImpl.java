@@ -17,6 +17,7 @@ import com.web.yunpicturebackend.agent.jev.IntentTaxonomy.Specificity;
 import com.web.yunpicturebackend.agent.jev.JevProperties;
 import com.web.yunpicturebackend.agent.plan.LibraryVocabularyService;
 import com.web.yunpicturebackend.agent.plan.PlanExecutor;
+import com.web.yunpicturebackend.agent.plan.PlanNarrativeAgent;
 import com.web.yunpicturebackend.agent.plan.PlanScope;
 import com.web.yunpicturebackend.agent.plan.PlanSources;
 import com.web.yunpicturebackend.agent.plan.PlanValidator;
@@ -65,6 +66,8 @@ public class PicturePlanServiceImpl implements PicturePlanService {
 
   private final PlanExecutor planExecutor;
 
+  private final PlanNarrativeAgent planNarrativeAgent;
+
   private final SpaceService spaceService;
 
   private final SpaceUserAuthManager spaceUserAuthManager;
@@ -78,6 +81,7 @@ public class PicturePlanServiceImpl implements PicturePlanService {
       TagPlanAgent tagPlanAgent,
       PlanValidator planValidator,
       PlanExecutor planExecutor,
+      PlanNarrativeAgent planNarrativeAgent,
       SpaceService spaceService,
       SpaceUserAuthManager spaceUserAuthManager) {
     this.intentJudge = intentJudge;
@@ -88,6 +92,7 @@ public class PicturePlanServiceImpl implements PicturePlanService {
     this.tagPlanAgent = tagPlanAgent;
     this.planValidator = planValidator;
     this.planExecutor = planExecutor;
+    this.planNarrativeAgent = planNarrativeAgent;
     this.spaceService = spaceService;
     this.spaceUserAuthManager = spaceUserAuthManager;
   }
@@ -103,6 +108,7 @@ public class PicturePlanServiceImpl implements PicturePlanService {
     int groupCount = intent == null || intent.getGroups() == null ? 0 : intent.getGroups().size();
     log.info("[配图方案] 开始执行检索 scope={} groups={}", scopeLog(scope), groupCount);
     List<AssistantPlanGroup> groups = planExecutor.execute(intent, scope);
+    enrichNarratives(intent, groups);
     log.info("[配图方案] 检索执行完成 scope={} groups={} totalPictures={}",
         scopeLog(scope), groups.size(), countPictures(groups));
     return groups;
@@ -117,6 +123,7 @@ public class PicturePlanServiceImpl implements PicturePlanService {
         StrUtil.maxLength(request.getQuery(), 200), scopeLog(scope));
     SearchIntent intent = doPlan(request.getQuery(), scope, loginUser, true);
     List<AssistantPlanGroup> groups = planExecutor.execute(intent, scope);
+    enrichNarratives(intent, groups);
     log.info("[配图方案] /plan/search 完成 query={} groups={} totalPictures={}",
         StrUtil.maxLength(request.getQuery(), 200), groups.size(), countPictures(groups));
     PlanSearchResponse response = new PlanSearchResponse();
@@ -163,7 +170,7 @@ public class PicturePlanServiceImpl implements PicturePlanService {
     log.info("[配图方案] 规则/词典骨架 groups={} names={}",
         baseline.size(), baseline.stream().map(QueryGroup::getName).toList());
 
-    TagVocabulary vocabulary = vocabularyService.getVocabulary(scope);
+    TagVocabulary vocabulary = vocabularyService.getVocabulary(scope, query);
     log.info("[配图方案] 当前范围词表 {}", vocabulary.summary());
 
     TagPlanDraft draft = null;
@@ -217,6 +224,22 @@ public class PicturePlanServiceImpl implements PicturePlanService {
     return groups.stream()
         .mapToLong(group -> group.getPictures() == null ? 0 : group.getPictures().size())
         .sum();
+  }
+
+  /**
+   * 为每组方案生成作品标题与艺术作品简介式叙述；直接找图（FIND）不是方案形态，跳过。
+   */
+  private void enrichNarratives(SearchIntent intent, List<AssistantPlanGroup> groups) {
+    if (CollUtil.isEmpty(groups) || planNarrativeAgent == null) {
+      return;
+    }
+    if (intent != null && "FIND".equalsIgnoreCase(StrUtil.trimToEmpty(intent.getTask()))) {
+      return;
+    }
+    long start = System.currentTimeMillis();
+    planNarrativeAgent.enrich(intent, groups);
+    log.info("[配图方案] 作品文案生成完成 groups={} cost={}ms",
+        groups.size(), System.currentTimeMillis() - start);
   }
 
   /**

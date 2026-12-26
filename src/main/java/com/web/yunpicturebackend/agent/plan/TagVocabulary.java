@@ -34,6 +34,19 @@ public class TagVocabulary {
    */
   private final List<String> samples;
 
+  /**
+   * 词 -> 命中图片数，供规划模型判断一个方向能分出多少张支撑素材。
+   */
+  private final Map<String, Integer> tagCounts;
+
+  private final Map<String, Integer> sceneCounts;
+
+  private final Map<String, Integer> themeCounts;
+
+  private final Map<String, Integer> categoryCounts;
+
+  private final int totalPictures;
+
   private final Map<String, String> normalizedLookup;
 
   public TagVocabulary(List<String> tags, List<String> scenes, List<String> themes, List<String> categories) {
@@ -42,11 +55,26 @@ public class TagVocabulary {
 
   public TagVocabulary(List<String> tags, List<String> scenes, List<String> themes,
       List<String> categories, List<String> samples) {
+    this(tags, scenes, themes, categories, samples,
+        Collections.emptyMap(), Collections.emptyMap(), Collections.emptyMap(),
+        Collections.emptyMap(), samples == null ? 0 : samples.size());
+  }
+
+  public TagVocabulary(List<String> tags, List<String> scenes, List<String> themes,
+      List<String> categories, List<String> samples,
+      Map<String, Integer> tagCounts, Map<String, Integer> sceneCounts,
+      Map<String, Integer> themeCounts, Map<String, Integer> categoryCounts,
+      int totalPictures) {
     this.tags = tags == null ? Collections.emptyList() : tags;
     this.scenes = scenes == null ? Collections.emptyList() : scenes;
     this.themes = themes == null ? Collections.emptyList() : themes;
     this.categories = categories == null ? Collections.emptyList() : categories;
     this.samples = samples == null ? Collections.emptyList() : samples;
+    this.tagCounts = tagCounts == null ? Collections.emptyMap() : tagCounts;
+    this.sceneCounts = sceneCounts == null ? Collections.emptyMap() : sceneCounts;
+    this.themeCounts = themeCounts == null ? Collections.emptyMap() : themeCounts;
+    this.categoryCounts = categoryCounts == null ? Collections.emptyMap() : categoryCounts;
+    this.totalPictures = totalPictures;
     this.normalizedLookup = buildLookup();
   }
 
@@ -58,6 +86,10 @@ public class TagVocabulary {
     return samples;
   }
 
+  public int getTotalPictures() {
+    return totalPictures;
+  }
+
   public boolean isEmpty() {
     return tags.isEmpty() && scenes.isEmpty() && themes.isEmpty() && categories.isEmpty()
         && samples.isEmpty();
@@ -66,7 +98,7 @@ public class TagVocabulary {
   public String summary() {
     return "tags=" + tags.size() + ", scenes=" + scenes.size()
         + ", themes=" + themes.size() + ", categories=" + categories.size()
-        + ", samples=" + samples.size();
+        + ", samples=" + samples.size() + ", totalPictures=" + totalPictures;
   }
 
   /**
@@ -93,24 +125,43 @@ public class TagVocabulary {
 
   /**
    * 给文本大模型的词表文本，控制长度避免 prompt 过长。
+   * <p>
+   * 每个词后面带命中的图片数，规划模型据此判断一个方向能分出多少张支撑素材，
+   * 避免把只有 1~2 张素材的小方向拆成独立分组。
    */
   public String promptText() {
     if (isEmpty()) {
       return "（当前范围暂无可用标签词表）";
     }
     StringBuilder text = new StringBuilder();
-    text.append("标签：").append(joinLimited(tags, PROMPT_TAG_LIMIT)).append('\n');
-    text.append("场景：").append(joinLimited(scenes, PROMPT_OTHER_LIMIT)).append('\n');
-    text.append("主题：").append(joinLimited(themes, PROMPT_OTHER_LIMIT)).append('\n');
-    text.append("分类：").append(joinLimited(categories, PROMPT_OTHER_LIMIT));
+    if (totalPictures > 0) {
+      text.append("当前范围图片总数：").append(totalPictures).append(" 张（以下括号内为该词命中的图片数）\n");
+    }
+    text.append("标签：").append(joinLimited(tags, tagCounts, PROMPT_TAG_LIMIT)).append('\n');
+    text.append("场景：").append(joinLimited(scenes, sceneCounts, PROMPT_OTHER_LIMIT)).append('\n');
+    text.append("主题：").append(joinLimited(themes, themeCounts, PROMPT_OTHER_LIMIT)).append('\n');
+    text.append("分类：").append(joinLimited(categories, categoryCounts, PROMPT_OTHER_LIMIT));
     return text.toString();
   }
 
-  private String joinLimited(List<String> values, int limit) {
+  private String joinLimited(List<String> values, Map<String, Integer> counts, int limit) {
     if (values.isEmpty()) {
       return "（无）";
     }
-    return String.join("、", values.subList(0, Math.min(limit, values.size())));
+    int size = Math.min(limit, values.size());
+    StringBuilder text = new StringBuilder();
+    for (int i = 0; i < size; i++) {
+      if (i > 0) {
+        text.append('、');
+      }
+      String value = values.get(i);
+      text.append(value);
+      Integer count = counts.get(value);
+      if (count != null) {
+        text.append('(').append(count).append(')');
+      }
+    }
+    return text.toString();
   }
 
   private Map<String, String> buildLookup() {

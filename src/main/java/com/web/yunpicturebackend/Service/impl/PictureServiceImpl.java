@@ -393,9 +393,24 @@ public class PictureServiceImpl extends ServiceImpl<PictureMapper, Picture> impl
       }
       return picture;
     });
+    boolean imageReplaced = oldPictureFinal != null
+        && !Objects.equals(oldPictureFinal.getUrl(), picture.getUrl());
+    if (imageReplaced) {
+      // 图片内容已被替换，旧的识别结果不再有效：先清空，前端据此判断“重新识别中”，
+      // 随后由 analyzeAndSave(..., true) 用新图的分析结果重写简介与标签
+      this.lambdaUpdate()
+          .eq(Picture::getId, picture.getId())
+          .set(Picture::getAiDescription, null)
+          .set(Picture::getAiTags, null)
+          .set(Picture::getAiScene, null)
+          .set(Picture::getAiTheme, null)
+          .set(Picture::getAiColors, null)
+          .set(Picture::getAiOcrText, null)
+          .update();
+    }
     vectorAsyncService.embedding(picture.getId());
-    pictureAnalysisAsyncService.analyzeAndSave(picture.getId());
-    if (oldPictureFinal != null && !Objects.equals(oldPictureFinal.getUrl(), picture.getUrl())) {
+    pictureAnalysisAsyncService.analyzeAndSave(picture.getId(), imageReplaced);
+    if (imageReplaced) {
       this.clearPictureFile(oldPictureFinal);
     }
     return PictureVO.objToVo(picture);

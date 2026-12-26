@@ -3,6 +3,7 @@ package com.web.yunpicturebackend.Service.impl;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
@@ -106,6 +107,11 @@ public class PictureAnalysisSerivceImpl implements PictureAnalysisService {
 
   @Override
   public void analyzeAndSave(Long pictureId) {
+    analyzeAndSave(pictureId, false);
+  }
+
+  @Override
+  public void analyzeAndSave(Long pictureId, boolean overwriteText) {
     if (pictureId == null || pictureId <= 0) {
       return;
     }
@@ -113,7 +119,14 @@ public class PictureAnalysisSerivceImpl implements PictureAnalysisService {
     if (picture == null || StrUtil.isBlank(picture.getUrl())) {
       return;
     }
-    AnalysisResult result = analyzePictureDirect(picture.getUrl());
+    String analyzedUrl = picture.getUrl();
+    AnalysisResult result = analyzePictureDirect(analyzedUrl);
+    // 识别耗时较长，期间图片可能又被裁剪/替换；只有 URL 仍一致时才回写，避免旧结果覆盖新图
+    Picture latest = pictureService.getById(pictureId);
+    if (latest == null || !Objects.equals(analyzedUrl, latest.getUrl())) {
+      log.info("图片在识别期间已被替换，丢弃过期识别结果 pictureId={}", pictureId);
+      return;
+    }
     Picture update = new Picture();
     update.setId(pictureId);
     update.setAiDescription(StrUtil.sub(StrUtil.blankToDefault(result.getDescription(), ""), 0, 1024));
@@ -122,12 +135,22 @@ public class PictureAnalysisSerivceImpl implements PictureAnalysisService {
     update.setAiTags(buildJsonArray(result.getTags(), 1024));
     update.setAiColors(buildJsonArray(result.getColors(), 512));
     update.setAiOcrText(StrUtil.sub(StrUtil.blankToDefault(result.getOcrText(), ""), 0, 2048));
-    // 自动回填简介和标签：仅在用户尚未填写时写入，避免覆盖用户手工编辑的内容
-    if (StrUtil.isBlank(picture.getIntroduction()) && StrUtil.isNotBlank(result.getDescription())) {
-      update.setIntroduction(StrUtil.sub(result.getDescription(), 0, 512));
-    }
-    if (isEmptyTags(picture.getTags()) && hasNonBlankTag(result.getTags())) {
-      update.setTags(buildJsonArray(result.getTags(), 512));
+    if (overwriteText) {
+      // 图片内容已变化（裁剪/扩图/替换），用新的识别结果重写简介和标签
+      if (StrUtil.isNotBlank(result.getDescription())) {
+        update.setIntroduction(StrUtil.sub(result.getDescription(), 0, 512));
+      }
+      if (hasNonBlankTag(result.getTags())) {
+        update.setTags(buildJsonArray(result.getTags(), 512));
+      }
+    } else {
+      // 自动回填简介和标签：仅在用户尚未填写时写入，避免覆盖用户手工编辑的内容
+      if (StrUtil.isBlank(latest.getIntroduction()) && StrUtil.isNotBlank(result.getDescription())) {
+        update.setIntroduction(StrUtil.sub(result.getDescription(), 0, 512));
+      }
+      if (isEmptyTags(latest.getTags()) && hasNonBlankTag(result.getTags())) {
+        update.setTags(buildJsonArray(result.getTags(), 512));
+      }
     }
     pictureService.updateById(update);
   }

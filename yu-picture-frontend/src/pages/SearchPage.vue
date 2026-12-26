@@ -116,8 +116,10 @@
                 <div class="group-card__title-wrap">
                   <span class="group-card__index">{{ group.index }}</span>
                   <div>
-                    <h3>{{ group.name }}</h3>
-                    <p v-if="group.rationale">{{ group.rationale }}</p>
+                    <h3>{{ group.title ? `《${group.title}》` : group.name }}</h3>
+                    <p v-if="group.title" class="group-card__direction">{{ group.name }}</p>
+                    <p v-if="group.narrative" class="group-card__narrative">{{ group.narrative }}</p>
+                    <p v-else-if="group.rationale" class="group-card__rationale">{{ group.rationale }}</p>
                   </div>
                 </div>
                 <span class="group-card__count">{{ group.pictures.length }} 张</span>
@@ -216,6 +218,8 @@ interface SentenceGroupResult {
   id: string
   index: string
   name: string
+  title?: string
+  narrative?: string
   rationale?: string
   keywords: string[]
   tags?: string[]
@@ -301,6 +305,8 @@ const fetchSentence = async (text: string) => {
       id: `${group.id ?? index + 1}-${index}`,
       index: String(index + 1).padStart(2, '0'),
       name: group.name || `推荐方向 ${index + 1}`,
+      title: group.title,
+      narrative: group.narrative,
       rationale: group.rationale,
       keywords: group.keywords ?? [],
       tags: group.tags ?? [],
@@ -679,6 +685,20 @@ onMounted(applyRouteQuery)
   font-size: 11.5px;
   color: var(--ink-4);
   line-height: 1.5;
+}
+
+.group-card__direction {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.group-card__narrative {
+  margin-top: 6px !important;
+  color: var(--ink-3, #595959) !important;
+  font-size: 12.5px !important;
+  line-height: 1.8 !important;
+  text-align: justify;
+  white-space: pre-wrap;
 }
 
 .group-card__count {

@@ -223,10 +223,15 @@ public class AssistantServiceImpl implements AssistantService {
     int index = 1;
     for (AssistantPlanGroup group : groups) {
       int pictureCount = group.getPictures() == null ? 0 : group.getPictures().size();
-      reply.append("\n").append(index).append(". ")
-          .append(StrUtil.blankToDefault(group.getName(), "配图方向 " + index))
+      reply.append("\n").append(index).append(". ");
+      if (StrUtil.isNotBlank(group.getTitle())) {
+        reply.append("《").append(group.getTitle().trim()).append("》· ");
+      }
+      reply.append(StrUtil.blankToDefault(group.getName(), "配图方向 " + index))
           .append("（").append(pictureCount).append(" 张）");
-      if (StrUtil.isNotBlank(group.getRationale())) {
+      if (StrUtil.isNotBlank(group.getNarrative())) {
+        reply.append("：").append(group.getNarrative());
+      } else if (StrUtil.isNotBlank(group.getRationale())) {
         reply.append("：").append(group.getRationale());
       }
       if (pictureCount == 0 && StrUtil.isNotBlank(group.getCoverage())) {

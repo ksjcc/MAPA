@@ -18,6 +18,16 @@ public class AssistantPlanGroup implements Serializable {
 
   private String name;
 
+  /**
+   * 作品化标题：为这组配图方案拟定的艺术作品标题（展示时前端会加书名号）
+   */
+  private String title;
+
+  /**
+   * 采用作品叙述方式撰写的文字说明，类似艺术作品简介/展签文案
+   */
+  private String narrative;
+
   private String rationale;
 
   private List<String> keywords = new ArrayList<>();

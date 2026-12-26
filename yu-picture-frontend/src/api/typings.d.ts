@@ -868,6 +868,8 @@ declare namespace API {
   type AssistantPlanGroup = {
     id?: number | string
     name?: string
+    title?: string
+    narrative?: string
     rationale?: string
     keywords?: string[]
     tags?: string[]

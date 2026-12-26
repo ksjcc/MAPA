@@ -146,16 +146,30 @@ public class PlanValidator {
     intent.setFallback(fallback);
     intent.setTask(task);
     intent.setTaskProbability(spec.taskProbability());
+    CurationBrief curation = draft == null ? null : draft.curation();
+    if (curation == null || curation.isEmpty()) {
+      curation = ImageCurationSkill.fallbackBrief(query, spec, mustInclude, mustExclude, softKeywords);
+    } else {
+      curation = new CurationBrief(
+          StrUtil.blankToDefault(curation.theme(), StrUtil.isNotBlank(mood) ? mood : query),
+          StrUtil.blankToDefault(curation.intent(), restatement),
+          StrUtil.blankToDefault(curation.mood(), mood),
+          curation.visualStyles(),
+          curation.positiveCues(),
+          curation.negativeCues(),
+          StrUtil.blankToDefault(curation.usage(), "通用配图"));
+    }
+    intent.setCuration(curation);
     intent.setPlanSource(fallback
         ? PlanSources.FALLBACK
         : StrUtil.blankToDefault(planSource, PlanSources.LLM_TAG_PLAN));
-    log.info("[方案校验] 最终 mustInclude={} mustExclude={} mood={} semanticQuery={} specificity={} task={} planSource={} groups={} fallback={}",
-        mustInclude, mustExclude, mood, StrUtil.maxLength(semanticQuery, 200), specificity, task,
+    log.info("[方案校验] 最终 mustInclude={} mustExclude={} mood={} theme={} semanticQuery={} specificity={} task={} planSource={} groups={} fallback={}",
+        mustInclude, mustExclude, mood, curation.theme(), StrUtil.maxLength(semanticQuery, 200), specificity, task,
         intent.getPlanSource(), normalizedGroups.size(), fallback);
     for (int i = 0; i < normalizedGroups.size(); i++) {
       QueryGroup group = normalizedGroups.get(i);
-      log.info("[方案校验] 方向[{}] name={} anchors={} keywords={} tags={} rationale={}",
-          i + 1, group.getName(), group.getAnchors(), group.getKeywords(), group.getTags(), group.getRationale());
+      log.info("[方案校验] 方向[{}] name={} keywords={} tags={} rationale={}",
+          i + 1, group.getName(), group.getKeywords(), group.getTags(), group.getRationale());
     }
     return intent;
   }
@@ -177,17 +191,11 @@ public class PlanValidator {
       if (group.getTags() == null) {
         group.setTags(new ArrayList<>());
       }
-      if (group.getAnchors() == null) {
-        group.setAnchors(new ArrayList<>());
-      }
       if (groupDraft.keywords() != null) {
         group.getKeywords().addAll(groupDraft.keywords());
       }
       if (groupDraft.tags() != null) {
         group.getTags().addAll(groupDraft.tags());
-      }
-      if (groupDraft.anchors() != null) {
-        group.getAnchors().addAll(groupDraft.anchors());
       }
     }
     for (int i = groups.size(); i < Math.min(desiredGroupCount, draft.groups().size()); i++) {
@@ -266,11 +274,6 @@ public class PlanValidator {
     group.setRationale(StrUtil.trimToEmpty(source.getRationale()));
     group.setKeywords(new ArrayList<>(PlanTextUtils.cleanTerms(keywords, MAX_KEYWORDS_PER_GROUP)));
     group.setTags(tagList);
-    List<String> anchors = ImageCurationSkill.cleanAnchors(source.getAnchors(), mustExclude);
-    if (anchors.isEmpty()) {
-      anchors = ImageCurationSkill.deriveAnchors(source.getName(), keywords, tagList);
-    }
-    group.setAnchors(anchors);
     return group;
   }
 
@@ -385,7 +388,6 @@ public class PlanValidator {
     group.setRationale(source.getRationale());
     group.setKeywords(new ArrayList<>(source.getKeywords() == null ? Collections.emptyList() : source.getKeywords()));
     group.setTags(new ArrayList<>(source.getTags() == null ? Collections.emptyList() : source.getTags()));
-    group.setAnchors(new ArrayList<>(source.getAnchors() == null ? Collections.emptyList() : source.getAnchors()));
     return group;
   }
 
@@ -395,7 +397,6 @@ public class PlanValidator {
     group.setRationale(draft.rationale());
     group.setKeywords(draft.keywords() == null ? new ArrayList<>() : new ArrayList<>(draft.keywords()));
     group.setTags(draft.tags() == null ? new ArrayList<>() : new ArrayList<>(draft.tags()));
-    group.setAnchors(draft.anchors() == null ? new ArrayList<>() : new ArrayList<>(draft.anchors()));
     return group;
   }
 

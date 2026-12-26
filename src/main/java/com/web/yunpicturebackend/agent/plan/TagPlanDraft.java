@@ -10,17 +10,18 @@ public record TagPlanDraft(
     String semanticQuery,
     String mood,
     List<String> softKeywords,
-    List<GroupDraft> groups) {
+    List<GroupDraft> groups,
+    CurationBrief curation) {
+
+  public TagPlanDraft(String intent, String semanticQuery, String mood, List<String> softKeywords,
+      List<GroupDraft> groups) {
+    this(intent, semanticQuery, mood, softKeywords, groups, CurationBrief.empty());
+  }
 
   public record GroupDraft(
       String name,
       String rationale,
       List<String> keywords,
-      List<String> tags,
-      List<String> anchors) {
-
-    public GroupDraft(String name, String rationale, List<String> keywords, List<String> tags) {
-      this(name, rationale, keywords, tags, List.of());
-    }
+      List<String> tags) {
   }
 }

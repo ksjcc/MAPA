@@ -401,10 +401,20 @@ const isAnalysisCompleted = (data: API.PictureVO) =>
   (data.aiDescription !== undefined && data.aiDescription !== null) ||
   (data.aiTags !== undefined && data.aiTags !== null)
 
-// 将 AI 分析结果回填到条目与表单（仅在用户尚未填写简介/标签时覆盖）
-const applyAnalysisResult = (item: UploadItem, data: API.PictureVO) => {
+// 将 AI 分析结果回填到条目与表单。
+// force=false：仅在用户尚未填写简介/标签时覆盖；force=true：图片被裁剪/扩图替换后，用新识别结果重写简介与标签。
+const applyAnalysisResult = (item: UploadItem, data: API.PictureVO, force = false) => {
   item.picture = { ...(item.picture ?? {}), ...data } as API.PictureVO
   const form = item.form
+  if (force) {
+    form.introduction = data.introduction ?? ''
+    form.tags = data.tags ? [...data.tags] : []
+    if (selectedItem.value?.uid === item.uid) {
+      pictureForm.introduction = form.introduction
+      pictureForm.tags = [...form.tags]
+    }
+    return
+  }
   if (!form.introduction && data.introduction) {
     form.introduction = data.introduction
   }
@@ -421,9 +431,9 @@ const applyAnalysisResult = (item: UploadItem, data: API.PictureVO) => {
   }
 }
 
-const pollAnalysisResult = async (item: UploadItem) => {
+const pollAnalysisResult = async (item: UploadItem, force = false) => {
   const pictureId = item.picture?.id
-  if (!pictureId || !item.picture || isAnalysisCompleted(item.picture)) {
+  if (!pictureId || !item.picture || (!force && isAnalysisCompleted(item.picture))) {
     return
   }
   for (let attempt = 0; attempt < ANALYSIS_POLL_MAX_ATTEMPTS; attempt++) {
@@ -439,12 +449,15 @@ const pollAnalysisResult = async (item: UploadItem) => {
       }
       const data = res.data.data
       if (isAnalysisCompleted(data)) {
-        applyAnalysisResult(item, data)
+        applyAnalysisResult(item, data, force)
         return
       }
     } catch {
       // 分析尚未完成或网络异常时继续重试
     }
+  }
+  if (force) {
+    message.warning('图片识别暂未完成，简介和标签稍后仍未更新时可手动刷新页面重试')
   }
 }
 
@@ -696,6 +709,9 @@ const updateSelectedPicture = (newPicture: API.PictureVO) => {
     tags: pictureForm.tags ? [...pictureForm.tags] : newPicture.tags ? [...newPicture.tags] : [],
   }
   item.saved = false
+  // 裁剪 / AI 扩图后图片内容已变化，后端会异步重新识别并覆盖简介与标签
+  message.info('图片已更新，正在重新识别图片简介和标签…')
+  void pollAnalysisResult(item, true)
 }
 const onCropSuccess = (newPicture: API.PictureVO) => {
   updateSelectedPicture(newPicture)

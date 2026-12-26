@@ -133,10 +133,15 @@
             class="plan-group"
           >
             <div class="plan-group__head">
-              <b>{{ index + 1 }}. {{ group.name || '配图方向' }}</b>
+              <b>
+                {{ index + 1 }}.
+                {{ group.title ? `《${group.title}》` : group.name || '配图方向' }}
+              </b>
               <span>{{ group.pictures?.length ?? 0 }} 张</span>
             </div>
-            <p v-if="group.rationale" class="plan-group__rationale">{{ group.rationale }}</p>
+            <p v-if="group.title && group.name" class="plan-group__direction">{{ group.name }}</p>
+            <p v-if="group.narrative" class="plan-group__narrative">{{ group.narrative }}</p>
+            <p v-else-if="group.rationale" class="plan-group__rationale">{{ group.rationale }}</p>
             <div v-if="group.keywords?.length" class="plan-group__keywords">
               <span
                 v-for="keyword in group.keywords"
@@ -494,6 +499,22 @@ onMounted(fetchPlans)
   color: var(--ink-4);
   font-size: 11px;
   font-weight: 500;
+}
+
+.plan-group__direction {
+  margin: 4px 0 0;
+  color: var(--ink-4);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.plan-group__narrative {
+  margin: 8px 0;
+  color: var(--ink-3, #595959);
+  font-size: 12.5px;
+  line-height: 1.85;
+  text-align: justify;
+  white-space: pre-wrap;
 }
 
 .plan-group__rationale {

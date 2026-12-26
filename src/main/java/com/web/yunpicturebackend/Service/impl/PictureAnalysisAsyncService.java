@@ -16,10 +16,18 @@ public class PictureAnalysisAsyncService {
 
   @Async
   public void analyzeAndSave(Long pictureId) {
+    analyzeAndSave(pictureId, false);
+  }
+
+  /**
+   * 图片内容被替换后重新识别，并用新结果覆盖图片简介与标签。
+   */
+  @Async
+  public void analyzeAndSave(Long pictureId, boolean overwriteText) {
     try {
-      pictureAnalysisService.analyzeAndSave(pictureId);
+      pictureAnalysisService.analyzeAndSave(pictureId, overwriteText);
     } catch (Exception e) {
-      log.warn("图片 AI 分析回写失败，pictureId={}", pictureId, e);
+      log.warn("图片 AI 分析回写失败，pictureId={} overwriteText={}", pictureId, overwriteText, e);
     }
   }
 }

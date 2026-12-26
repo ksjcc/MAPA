@@ -33,9 +33,37 @@
                 >
                   <div class="result-group__head">
                     <span>{{ group.name }}</span>
-                    <span>{{ group.pictures.length }} 张精选</span>
+                    <div class="result-group__head-right">
+                      <span class="result-group__count">{{ group.pictures.length }} 张精选</span>
+                      <a-button
+                        v-if="
+                          msg.task !== 'FIND' &&
+                          !group.saved &&
+                          group.pictures.length &&
+                          resolvePlanQuery(msg)
+                        "
+                        size="small"
+                        ghost
+                        type="primary"
+                        class="result-group__save"
+                        :loading="savingGroupKey === groupActionKey(msg, group)"
+                        @click="savePlanGroup(msg, group)"
+                      >
+                        <template #icon><SaveOutlined /></template>
+                        保存
+                      </a-button>
+                      <span
+                        v-else-if="msg.task !== 'FIND' && group.saved"
+                        class="result-group__saved"
+                      >
+                        <CheckOutlined />
+                        已保存
+                      </span>
+                    </div>
                   </div>
-                  <p v-if="group.rationale" class="result-group__rationale">{{ group.rationale }}</p>
+                  <h4 v-if="group.title" class="result-group__title">《{{ group.title }}》</h4>
+                  <p v-if="group.narrative" class="result-group__narrative">{{ group.narrative }}</p>
+                  <p v-else-if="group.rationale" class="result-group__rationale">{{ group.rationale }}</p>
                   <div v-if="group.keywords?.length" class="result-group__keywords">
                     <span
                       v-for="keyword in group.keywords"
@@ -72,34 +100,6 @@
                     {{ group.coverage || '当前方向暂无匹配素材' }}
                   </div>
                 </section>
-              </div>
-              <div
-                v-if="msg.resultGroups?.length && resolvePlanQuery(msg) && msg.task !== 'FIND'"
-                class="plan-actions"
-              >
-                <span v-if="msg.saved" class="plan-actions__saved">
-                  <CheckOutlined />
-                  已保存到设计方案库
-                </span>
-                <a-button
-                  v-else
-                  size="small"
-                  type="primary"
-                  ghost
-                  :loading="savingMsgId === msg.id"
-                  @click="savePlan(msg)"
-                >
-                  <template #icon><SaveOutlined /></template>
-                  保存方案
-                </a-button>
-                <a-button
-                  v-if="msg.saved"
-                  size="small"
-                  type="link"
-                  @click="router.push('/design-plan')"
-                >
-                  查看设计方案库
-                </a-button>
               </div>
               <div
                 v-if="msg.archiveProposal"
@@ -322,9 +322,12 @@ const router = useRouter()
 interface PictureResultGroup {
   id: string
   name: string
+  title?: string
+  narrative?: string
   rationale?: string
   keywords?: string[]
   coverage?: string
+  saved?: boolean
   pictures: API.PictureVO[]
 }
 
@@ -360,7 +363,7 @@ const WELCOME_TEXT =
 const input = ref('')
 const pending = ref(false)
 const confirmingProposalId = ref('')
-const savingMsgId = ref<number | null>(null)
+const savingGroupKey = ref<string | null>(null)
 const scrollRef = ref<HTMLElement>()
 
 // ---------- 历史对话栏收起 / 展开 ----------
@@ -647,6 +650,8 @@ const send = async () => {
         (group, index): PictureResultGroup => ({
           id: `${group.id ?? index + 1}-${index}`,
           name: group.name || `推荐方向 ${index + 1}`,
+          title: group.title,
+          narrative: group.narrative,
           rationale: group.rationale,
           keywords: group.keywords,
           coverage: group.coverage,
@@ -703,9 +708,11 @@ const resolvePlanQuery = (msg: ChatMessage) => {
   return ''
 }
 
-const savePlan = async (msg: ChatMessage) => {
+const groupActionKey = (msg: ChatMessage, group: PictureResultGroup) => `${msg.id}-${group.id}`
+
+const savePlanGroup = async (msg: ChatMessage, group: PictureResultGroup) => {
   const query = resolvePlanQuery(msg)
-  if (!query || !msg.resultGroups?.length || msg.saved || savingMsgId.value !== null) {
+  if (!query || !group.pictures?.length || group.saved || savingGroupKey.value !== null) {
     return
   }
   if (!loginUserStore.loginUser.id) {
@@ -713,26 +720,31 @@ const savePlan = async (msg: ChatMessage) => {
     router.push('/user/login?redirect=/assistant')
     return
   }
-  savingMsgId.value = msg.id
+  const key = groupActionKey(msg, group)
+  savingGroupKey.value = key
   try {
     const res = await saveDesignPlanUsingPost({
       query,
-      title: query,
-      summary: msg.content,
+      title: group.title || group.name || query,
+      summary: group.narrative || group.rationale || msg.content,
       planSource: msg.planSource,
       spaceId: msg.spaceId ?? currentConversation.value?.spaceId,
-      groups: msg.resultGroups.map((group, index) => ({
-        // 展示用的分组 id 是「序号-索引」字符串，后端 AssistantPlanGroup.id 为整型
-        id: index + 1,
-        name: group.name,
-        rationale: group.rationale,
-        keywords: group.keywords,
-        coverage: group.coverage,
-        pictures: group.pictures,
-      })),
+      // 每组方案单独保存为一条设计方案
+      groups: [
+        {
+          id: 1,
+          name: group.name,
+          title: group.title,
+          narrative: group.narrative,
+          rationale: group.rationale,
+          keywords: group.keywords,
+          coverage: group.coverage,
+          pictures: group.pictures,
+        },
+      ],
     })
     if (res.data.code === 0) {
-      msg.saved = true
+      group.saved = true
       message.success('已保存到设计方案库')
     } else {
       message.error(res.data.message || '保存失败，请重试')
@@ -740,7 +752,7 @@ const savePlan = async (msg: ChatMessage) => {
   } catch {
     message.error('保存失败，请稍后重试')
   } finally {
-    savingMsgId.value = null
+    savingGroupKey.value = null
   }
 }
 
@@ -842,22 +854,6 @@ onMounted(() => {
   justify-content: flex-end;
   gap: 8px;
   margin-bottom: 8px;
-}
-
-.plan-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 8px;
-}
-
-.plan-actions__saved {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: #245f55;
 }
 
 .space-select {
@@ -970,17 +966,67 @@ onMounted(() => {
 .result-group__head {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
+  align-items: center;
+  gap: 10px;
   margin-bottom: 10px;
   color: var(--ink-2);
   font-size: 12px;
   font-weight: 700;
 }
 
-.result-group__head span:last-child {
+.result-group__head-right {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.result-group__count {
   color: var(--ink-4);
   font-size: 11px;
   font-weight: 500;
+  white-space: nowrap;
+}
+
+.result-group__save {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 22px;
+}
+
+.result-group__save :deep(svg) {
+  font-size: 10px;
+}
+
+.result-group__saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #245f55;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.result-group__title {
+  margin: -2px 0 6px;
+  color: var(--ink-1, #1f1f1f);
+  font-family: 'Noto Serif SC', 'Songti SC', 'STSong', Georgia, serif;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+}
+
+.result-group__narrative {
+  margin: 0 0 10px;
+  color: var(--ink-3, #595959);
+  font-size: 12.5px;
+  line-height: 1.85;
+  text-align: justify;
+  white-space: pre-wrap;
 }
 
 .result-group__rationale {

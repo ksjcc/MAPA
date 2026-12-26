@@ -10,10 +10,11 @@
   >
     <div class="cropper">
       <div class="cropper__stage">
-        <!-- 图片裁切组件 -->
+        <!-- 图片裁切组件：先以 CORS 方式拉取成 blob 再交给 cropper，避免命中外层普通 img 的无 CORS 缓存 -->
         <vue-cropper
+          v-if="cropperImg"
           ref="cropperRef"
-          :img="imageUrl"
+          :img="cropperImg"
           output-type="png"
           :info="true"
           :can-move-box="true"
@@ -21,6 +22,10 @@
           :auto-crop="true"
           :center-box="true"
         />
+        <div v-else class="cropper__placeholder">
+          <LoadingOutlined v-if="imageLoading" spin />
+          <span>{{ imageLoading ? '图片加载中…' : '图片暂不可用' }}</span>
+        </div>
       </div>
 
       <div class="cropper__toolbar">
@@ -79,11 +84,12 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onUnmounted, ref, watchEffect } from 'vue'
+import { computed, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { message } from 'ant-design-vue'
 import {
   CheckOutlined,
   InfoCircleOutlined,
+  LoadingOutlined,
   RotateLeftOutlined,
   RotateRightOutlined,
   ZoomInOutlined,
@@ -110,6 +116,61 @@ const isTeamSpace = computed(() => props.space?.spaceType === SPACE_TYPE_ENUM.TE
 
 const cropperRef = ref()
 
+// 真正交给 vue-cropper 的图片地址。外层预览用普通 <img> 加载过同一 URL 后，
+// 浏览器会缓存一个不带 CORS 响应头的版本，vue-cropper 再以 crossOrigin 方式请求就会失败。
+// 这里用 cache: 'no-store' 重新拉取并转成同源 blob URL，裁剪框和导出画布都不会被跨域污染。
+const cropperImg = ref('')
+const imageLoading = ref(false)
+let cropperBlobUrl = ''
+let imageLoadSeq = 0
+
+const releaseCropperImage = () => {
+  if (cropperBlobUrl) {
+    URL.revokeObjectURL(cropperBlobUrl)
+    cropperBlobUrl = ''
+  }
+}
+
+const loadCropperImage = async () => {
+  const url = props.imageUrl
+  const seq = ++imageLoadSeq
+  cropperImg.value = ''
+  releaseCropperImage()
+  if (!url) {
+    imageLoading.value = false
+    return
+  }
+  if (url.startsWith('data:') || url.startsWith('blob:')) {
+    imageLoading.value = false
+    cropperImg.value = url
+    return
+  }
+  imageLoading.value = true
+  try {
+    const response = await fetch(url, { mode: 'cors', cache: 'no-store' })
+    if (!response.ok) {
+      throw new Error(`图片加载失败（${response.status}）`)
+    }
+    const blob = await response.blob()
+    if (seq !== imageLoadSeq) {
+      return
+    }
+    const objectUrl = URL.createObjectURL(blob)
+    cropperBlobUrl = objectUrl
+    cropperImg.value = objectUrl
+  } catch (error: any) {
+    if (seq !== imageLoadSeq) {
+      return
+    }
+    console.warn('裁剪图片加载失败', error)
+    message.error('图片加载失败，无法进入裁剪，请检查图片地址后重试')
+  } finally {
+    if (seq === imageLoadSeq) {
+      imageLoading.value = false
+    }
+  }
+}
+
 // 缩放
 const changeScale = (num: number) => {
   cropperRef.value?.changeScale(num)
@@ -135,6 +196,10 @@ const loading = ref(false)
 
 // 确认裁切
 const handleConfirm = () => {
+  if (!cropperImg.value || imageLoading.value) {
+    message.warning('图片尚未加载完成，请稍候')
+    return
+  }
   cropperRef.value.getCropBlob((blob: Blob) => {
     const fileName = (props.picture?.name || 'image') + '.png'
     const file = new File([blob], fileName, { type: blob.type })
@@ -164,8 +229,9 @@ const handleUpload = async ({ file }: any) => {
 // 是否可见
 const visible = ref(false)
 
-const openModal = () => {
+const openModal = async () => {
   visible.value = true
+  await loadCropperImage()
 }
 
 const closeModal = () => {
@@ -248,10 +314,20 @@ watchEffect(() => {
   }
 })
 
+watch(
+  () => props.imageUrl,
+  () => {
+    if (visible.value) {
+      void loadCropperImage()
+    }
+  },
+)
+
 onUnmounted(() => {
   if (websocket) {
     websocket.disconnect()
   }
+  releaseCropperImage()
   editingUser.value = undefined
 })
 
@@ -279,6 +355,8 @@ const editAction = (action: string) => {
 }
 
 .cropper__stage {
+  position: relative;
+  min-height: 440px;
   border-radius: var(--r-l);
   overflow: hidden;
   background: #12102a;
@@ -288,6 +366,21 @@ const editAction = (action: string) => {
 .cropper__stage :deep(.vue-cropper) {
   height: 440px !important;
   background: transparent;
+}
+
+.cropper__placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 440px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 12.5px;
+}
+
+.cropper__placeholder :deep(svg) {
+  font-size: 22px;
 }
 
 .cropper__toolbar {

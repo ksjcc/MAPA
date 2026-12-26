@@ -41,13 +41,6 @@ public class QueryGroup implements Serializable {
   private List<String> tags = new ArrayList<>();
 
   /**
-   * 图片审美搭配 Skill 的核心主体锚点：该方向的候选图片必须同时命中全部锚点。
-   * 例如分组「儿童与动物共处」的 anchors=["儿童","动物"]，只命中「动物」的图片会被过滤。
-   * 为空表示不启用主体组合门禁（普通氛围/风格方向）。
-   */
-  private List<String> anchors = new ArrayList<>();
-
-  /**
    * 为什么这么分组，用于前端展示和调试
    */
   private String rationale;

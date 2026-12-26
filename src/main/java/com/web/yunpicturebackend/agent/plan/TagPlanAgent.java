@@ -41,6 +41,7 @@ public class TagPlanAgent {
       3. 不要输出图片列表、图片 URL、图片文件名或图片数量；最终展示的图片只能来自系统对真实图库的检索结果。
       4. 如果真实素材中没有和用户需求匹配的方向，groups 直接返回空数组，不要为了凑“期望分组数”编造方向。
       5. 宁可少给方向或返回空数组，也不要编造一个图库里不存在的场景。
+      6. 每个分组都必须尽量凑满 4 张真实素材；分组数量服从素材数量，不能为了凑“期望分组数”把素材拆成多组、每组只有 1~2 张。
 
       【用户需求】
       %s
@@ -51,7 +52,7 @@ public class TagPlanAgent {
       规则层必须排除：%s
       氛围：%s
       具体度：%s
-      期望分组数：%d
+      期望分组数（上限，不是必须达到）：%d
 
       【当前图库可用词表】
       %s
@@ -63,11 +64,11 @@ public class TagPlanAgent {
       %s
 
       严格返回 JSON，不要 markdown 代码块，不要任何解释文字：
-      {"intent":"一句话复述用户需求","semanticQuery":"给向量检索用的自然语言描述","mood":"","softKeywords":[],"groups":[{"name":"分组名","rationale":"分组理由","anchors":["必须同时出现的主体词"],"keywords":["短关键词"],"tags":["图库标签"]}]}
+      {"intent":"一句话复述用户需求","semanticQuery":"给向量检索用的自然语言描述","mood":"","theme":"本次配图的主题","visualStyles":["视觉风格"],"positiveCues":["符合主题的视觉线索"],"negativeCues":["容易跑题的负向示例"],"usage":"海报/封面/通用配图","softKeywords":[],"groups":[{"name":"分组名","rationale":"分组理由","keywords":["短关键词"],"tags":["图库标签"]}]}
 
       规则：
-      1. 方案骨架非空时，必须保持骨架的分组数量、顺序和名称；只补充/修正每组的 keywords、tags 和 anchors，不要新增分组。若骨架中的某个方向在【真实素材样本】里找不到依据，把该组 tags 留空、keywords 只保留用户原话中的词，不要编造场景细节。
-      2. 方案骨架为空时，最多按“期望分组数”生成分组，组间可以有一定视觉差异。但每个分组必须在【真实素材样本】里至少有一张支撑图片：该图片的标签、场景、主题或描述与分组方向一致。找不到支撑图片就删除该分组；真实素材不足时可以少于期望分组数；完全没有匹配时 groups 返回空数组。
+      1. 方案骨架非空时，必须保持骨架的分组数量、顺序和名称；只补充/修正每组的 keywords 和 tags，不要新增分组。若骨架中的某个方向在【真实素材样本】里找不到依据，把该组 tags 留空、keywords 只保留用户原话中的词，不要编造场景细节。
+      2. 方案骨架为空时，最多按“期望分组数”生成分组，组间可以有一定视觉差异；但分组数量必须服从真实素材数量。期望分组数只是上限：素材只能支撑 1 组时就只输出 1 组，甚至返回空数组也是正确结果；不要为了达到期望分组数而拆出素材不足的分组。每个分组都应在【真实素材样本】和【当前图库可用词表】（括号内为命中图片数）中找到尽量 4 张支撑图片：这些图片的标签、场景、主题或描述与分组方向一致。某个方向不足 4 张时不要单独成组，应把它并入一个更宽的方向，或直接减少分组数；不要把同一主题按单一物种、单一地点或单个画面拆成多个只有 1~2 张支撑图的小组。只有整个图库的相关素材本身不足 4 张时，才允许该分组少于 4 张。找不到支撑图片就删除该分组；完全没有匹配时 groups 返回空数组。
       3. semanticQuery 用一句自然语言描述用户想要的画面，用于向量/全文语义召回；可以包含完整句意，但不要放进 keywords，也不能引入素材样本里不存在的物体或场景。
       4. keywords 必须是短关键词（每个不超过 8 个字），例如“绿色”“篮子”“苹果”“绿色篮子”；不要把整句用户需求、带“里面有/装着/放着/一个/的”的句子塞进 keywords；每组不超过 6 个。keywords 只能来自用户需求或真实素材样本。
       5. keywords 必须是图里能拍到的具体名词、属性或名词短语，不能是“氛围感、高级感、温暖、秋天”等抽象词。
@@ -100,9 +101,10 @@ public class TagPlanAgent {
       log.debug("[文本标签方案] rawResponse={}", response);
     }
     TagPlanDraft draft = parse(response);
-    log.info("[文本标签方案] 模型返回 responseLength={} intent={} semanticQuery={} mood={} groups={}",
+    log.info("[文本标签方案] 模型返回 responseLength={} intent={} semanticQuery={} mood={} theme={} groups={}",
         response.length(), StrUtil.maxLength(draft.intent(), 100),
         StrUtil.maxLength(draft.semanticQuery(), 200), draft.mood(),
+        draft.curation() == null ? "" : StrUtil.maxLength(draft.curation().theme(), 60),
         draft.groups() == null ? 0 : draft.groups().size());
     if (draft.groups() != null) {
       for (int i = 0; i < draft.groups().size(); i++) {
@@ -157,7 +159,6 @@ public class TagPlanAgent {
       Map<String, Object> item = new LinkedHashMap<>();
       item.put("name", StrUtil.blankToDefault(group.getName(), ""));
       item.put("rationale", StrUtil.blankToDefault(group.getRationale(), ""));
-      item.put("anchors", group.getAnchors() == null ? Collections.emptyList() : group.getAnchors());
       item.put("keywords", group.getKeywords() == null ? Collections.emptyList() : group.getKeywords());
       item.put("tags", group.getTags() == null ? Collections.emptyList() : group.getTags());
       payload.add(item);
@@ -166,13 +167,25 @@ public class TagPlanAgent {
   }
 
   private TagPlanDraft parse(String content) {
-    JSONObject json = JSONUtil.parseObj(extractJson(content));
+    JSONObject json = PlanJsonUtils.parseObject(extractJson(content));
+    String intent = StrUtil.trimToEmpty(json.getStr("intent"));
+    String semanticQuery = StrUtil.trimToEmpty(json.getStr("semanticQuery"));
+    String mood = StrUtil.trimToEmpty(json.getStr("mood"));
+    CurationBrief curation = new CurationBrief(
+        StrUtil.trimToEmpty(json.getStr("theme")),
+        intent,
+        mood,
+        readStringList(json, "visualStyles"),
+        readStringList(json, "positiveCues"),
+        readStringList(json, "negativeCues"),
+        StrUtil.trimToEmpty(json.getStr("usage")));
     return new TagPlanDraft(
-        StrUtil.trimToEmpty(json.getStr("intent")),
-        StrUtil.trimToEmpty(json.getStr("semanticQuery")),
-        StrUtil.trimToEmpty(json.getStr("mood")),
+        intent,
+        semanticQuery,
+        mood,
         readStringList(json, "softKeywords"),
-        readGroups(json));
+        readGroups(json),
+        curation);
   }
 
   private List<TagPlanDraft.GroupDraft> readGroups(JSONObject json) {
@@ -196,8 +209,7 @@ public class TagPlanAgent {
           name,
           rationale,
           readStringList(groupJson, "keywords"),
-          readStringList(groupJson, "tags"),
-          readStringList(groupJson, "anchors")));
+          readStringList(groupJson, "tags")));
     }
     return groups;
   }
@@ -218,6 +230,15 @@ public class TagPlanAgent {
       for (Object item : list) {
         if (item != null) {
           result.add(String.valueOf(item));
+        }
+      }
+    } else if (value instanceof CharSequence text) {
+      String raw = text.toString().trim();
+      if (StrUtil.isNotBlank(raw)) {
+        for (String part : raw.split("[,，、;；\\s]+")) {
+          if (StrUtil.isNotBlank(part)) {
+            result.add(part.trim());
+          }
         }
       }
     }

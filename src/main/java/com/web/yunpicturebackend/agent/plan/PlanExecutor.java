@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -28,10 +29,11 @@ import cn.hutool.json.JSONUtil;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * 配图方案执行器：标签初筛 + 向量/全文兜底 + 已有 AI 字段排序。
+ * 配图方案执行器：标签初筛 + 向量/全文兜底 + 已有 AI 字段排序 + 审美策展复评。
  * <p>
- * 不调用实时多模态模型；多模态证据来自图片上传时已经生成的 AI 分析字段。
- * 每组最多展示 4 张，整个方案去重后最多展示 8 张。
+ * 不用视觉大模型逐张看图；多模态证据来自图片上传时已经生成的 AI 分析字段。
+ * 每组最多展示 4 张；某个方向素材不足 4 张时，先把相近方向合并成更宽的分组再展示，
+ * 避免出现一堆每组只有 1~2 张的碎片方向。整个方案最多展示 20 张。
  */
 @Slf4j
 @Component
@@ -39,12 +41,20 @@ public class PlanExecutor {
 
   private static final int GROUP_DISPLAY_LIMIT = 4;
 
-  private static final int PLAN_DISPLAY_LIMIT = 8;
+  /**
+   * 整个方案最多展示的图片数。需要保证每组最多 4 张，不能把多组的图片挤到每组不足 4 张。
+   */
+  private static final int PLAN_DISPLAY_LIMIT = 20;
 
   /**
    * 直接找图任务：返回所有分组召回结果里得分最高的 3 张。
    */
   private static final int FIND_DISPLAY_LIMIT = 3;
+
+  /**
+   * 审美策展 Agent 每组最多评审的候选数，控制大模型调用成本与延迟。
+   */
+  private static final int CURATION_CANDIDATE_LIMIT = 16;
 
   private static final int RECALL_TOP_N = 30;
 
@@ -63,8 +73,19 @@ public class PlanExecutor {
 
   private final PictureService pictureService;
 
-  public PlanExecutor(PictureService pictureService) {
+  private final CurationJudgeAgent curationJudgeAgent;
+
+  @Autowired
+  public PlanExecutor(PictureService pictureService, CurationJudgeAgent curationJudgeAgent) {
     this.pictureService = pictureService;
+    this.curationJudgeAgent = curationJudgeAgent;
+  }
+
+  /**
+   * 供不启动 Spring 的单元测试使用：不启用审美策展评审。
+   */
+  public PlanExecutor(PictureService pictureService) {
+    this(pictureService, null);
   }
 
   public List<AssistantPlanGroup> execute(SearchIntent intent, PlanScope scope) {
@@ -87,44 +108,26 @@ public class PlanExecutor {
       return Collections.emptyList();
     }
 
+    boolean directFind = "FIND".equalsIgnoreCase(StrUtil.trimToEmpty(intent.getTask()));
+    if (!directFind) {
+      // 素材不够支撑多个方向时，把相近方向合并成更宽的分组，保证每个展示的分组都尽量满 4 张
+      results = consolidateGroups(results, intent);
+    }
+    if (results.isEmpty()) {
+      return Collections.emptyList();
+    }
+
     // 每张图只归属得分最高的一个分组，避免跨组重复展示
-    Map<Long, Integer> owner = new HashMap<>();
-    Map<Long, Double> bestScores = new HashMap<>();
-    for (int i = 0; i < results.size(); i++) {
-      for (Candidate candidate : results.get(i).candidates) {
-        Long id = candidate.picture.getId();
-        if (id == null) {
-          continue;
-        }
-        Double oldScore = bestScores.get(id);
-        if (oldScore == null || candidate.score > oldScore) {
-          bestScores.put(id, candidate.score);
-          owner.put(id, i);
-        }
-      }
-    }
+    List<List<Candidate>> assignedLists = assignOwners(results);
 
-    List<List<Candidate>> assignedLists = new ArrayList<>();
-    for (int i = 0; i < results.size(); i++) {
-      List<Candidate> assigned = new ArrayList<>();
-      for (Candidate candidate : results.get(i).candidates) {
-        Long id = candidate.picture.getId();
-        if (id != null && Objects.equals(owner.get(id), i)) {
-          assigned.add(candidate);
-        }
-      }
-      assigned.sort(PlanExecutor::compareCandidates);
-      assignedLists.add(assigned);
-    }
-
-    // 配图方案：每组最多 4 张，全局最多 8 张，按分组轮询分配，尽量保证每个方向都有结果
+    // 配图方案：每组最多 4 张，按分组轮询分配，保证每个方向都有足够内容
     // 直接找图（FIND）：保留多组召回，但最终只返回所有候选中召回得分最高的 3 张
     List<List<Candidate>> selectedLists = new ArrayList<>();
     for (int i = 0; i < results.size(); i++) {
       selectedLists.add(new ArrayList<>());
     }
     int totalSelected = 0;
-    if ("FIND".equalsIgnoreCase(StrUtil.trimToEmpty(intent.getTask()))) {
+    if (directFind) {
       List<RankedCandidate> ranked = new ArrayList<>();
       for (int i = 0; i < assignedLists.size(); i++) {
         for (Candidate candidate : assignedLists.get(i)) {
@@ -140,21 +143,9 @@ public class PlanExecutor {
       log.info("[方案检索] 直接找图按召回得分取 top{}，实际选中={} 张（候选={}）",
           FIND_DISPLAY_LIMIT, totalSelected, ranked.size());
     } else {
-      for (int round = 0; round < GROUP_DISPLAY_LIMIT && totalSelected < PLAN_DISPLAY_LIMIT; round++) {
-        boolean added = false;
-        for (int i = 0; i < results.size() && totalSelected < PLAN_DISPLAY_LIMIT; i++) {
-          List<Candidate> assigned = assignedLists.get(i);
-          if (round >= assigned.size()) {
-            continue;
-          }
-          selectedLists.get(i).add(assigned.get(round));
-          totalSelected++;
-          added = true;
-        }
-        if (!added) {
-          break;
-        }
-      }
+      Selection selection = selectRoundRobin(assignedLists);
+      selectedLists = selection.selectedLists();
+      totalSelected = selection.totalSelected();
     }
 
     List<Picture> selectedPictures = new ArrayList<>();
@@ -211,6 +202,251 @@ public class PlanExecutor {
     }
     log.info("[方案检索] 分组检索完成 groups={} totalSelected={}", planGroups.size(), totalSelected);
     return planGroups;
+  }
+
+  /**
+   * 多组素材不足时的兜底：把归属素材不足 4 张的分组并入最相近的分组，
+   * 直到每个分组都拥有至少 4 张候选，或只剩一个分组。
+   * 宁可让分组更宽、更少，也不展示一堆每组只有 1~2 张的碎片方向。
+   */
+  private List<GroupResult> consolidateGroups(List<GroupResult> results, SearchIntent intent) {
+    List<GroupResult> current = new ArrayList<>();
+    for (GroupResult result : results) {
+      if (result != null && result.group != null && CollUtil.isNotEmpty(result.candidates)) {
+        current.add(result);
+      }
+    }
+    if (current.size() <= 1) {
+      return current;
+    }
+    while (current.size() > 1) {
+      List<List<Candidate>> assignedLists = assignOwners(current);
+      int thinIndex = findUnderfilledGroup(assignedLists);
+      if (thinIndex < 0) {
+        break;
+      }
+      int partnerIndex = findMergePartner(current, thinIndex);
+      GroupResult merged = mergeGroup(current.get(partnerIndex), current.get(thinIndex), intent);
+      log.info("[方案检索] 方向素材不足，合并分组 [{}] {} 张 <- [{}] {} 张 => [{}] {} 张",
+          StrUtil.blankToDefault(current.get(partnerIndex).group.getName(), "配图方向"),
+          current.get(partnerIndex).candidates.size(),
+          StrUtil.blankToDefault(current.get(thinIndex).group.getName(), "配图方向"),
+          current.get(thinIndex).candidates.size(),
+          StrUtil.blankToDefault(merged.group.getName(), "配图方向"),
+          merged.candidates.size());
+      List<GroupResult> next = new ArrayList<>();
+      for (int i = 0; i < current.size(); i++) {
+        if (i == thinIndex) {
+          continue;
+        }
+        next.add(i == partnerIndex ? merged : current.get(i));
+      }
+      current = next;
+    }
+    return current;
+  }
+
+  /**
+   * 每张图只归属得分最高的一个分组，避免跨组重复展示。
+   */
+  private List<List<Candidate>> assignOwners(List<GroupResult> results) {
+    Map<Long, Integer> owner = new HashMap<>();
+    Map<Long, Double> bestScores = new HashMap<>();
+    for (int i = 0; i < results.size(); i++) {
+      for (Candidate candidate : results.get(i).candidates) {
+        Long id = candidate.picture.getId();
+        if (id == null) {
+          continue;
+        }
+        Double oldScore = bestScores.get(id);
+        if (oldScore == null || candidate.score > oldScore) {
+          bestScores.put(id, candidate.score);
+          owner.put(id, i);
+        }
+      }
+    }
+    List<List<Candidate>> assignedLists = new ArrayList<>();
+    for (int i = 0; i < results.size(); i++) {
+      List<Candidate> assigned = new ArrayList<>();
+      for (Candidate candidate : results.get(i).candidates) {
+        Long id = candidate.picture.getId();
+        if (id != null && Objects.equals(owner.get(id), i)) {
+          assigned.add(candidate);
+        }
+      }
+      assigned.sort(PlanExecutor::compareCandidates);
+      assignedLists.add(assigned);
+    }
+    return assignedLists;
+  }
+
+  /**
+   * 按分组轮询选取：每组最多 4 张，整个方案最多 20 张。
+   */
+  private Selection selectRoundRobin(List<List<Candidate>> assignedLists) {
+    List<List<Candidate>> selectedLists = new ArrayList<>();
+    for (int i = 0; i < assignedLists.size(); i++) {
+      selectedLists.add(new ArrayList<>());
+    }
+    int totalSelected = 0;
+    for (int round = 0; round < GROUP_DISPLAY_LIMIT && totalSelected < PLAN_DISPLAY_LIMIT; round++) {
+      boolean added = false;
+      for (int i = 0; i < assignedLists.size() && totalSelected < PLAN_DISPLAY_LIMIT; i++) {
+        List<Candidate> assigned = assignedLists.get(i);
+        if (round >= assigned.size()) {
+          continue;
+        }
+        selectedLists.get(i).add(assigned.get(round));
+        totalSelected++;
+        added = true;
+      }
+      if (!added) {
+        break;
+      }
+    }
+    return new Selection(selectedLists, totalSelected);
+  }
+
+  private int findUnderfilledGroup(List<List<Candidate>> assignedLists) {
+    int thinIndex = -1;
+    int smallest = Integer.MAX_VALUE;
+    for (int i = 0; i < assignedLists.size(); i++) {
+      int size = assignedLists.get(i).size();
+      if (size < GROUP_DISPLAY_LIMIT && size < smallest) {
+        smallest = size;
+        thinIndex = i;
+      }
+    }
+    return thinIndex;
+  }
+
+  private int findMergePartner(List<GroupResult> groups, int thinIndex) {
+    GroupResult thin = groups.get(thinIndex);
+    Set<String> thinTerms = collectGroupTerms(thin.group);
+    Set<Long> thinIds = collectCandidateIds(thin);
+    int partnerIndex = -1;
+    double bestScore = -1D;
+    for (int i = 0; i < groups.size(); i++) {
+      if (i == thinIndex) {
+        continue;
+      }
+      GroupResult other = groups.get(i);
+      Set<String> otherTerms = collectGroupTerms(other.group);
+      double termOverlap = thinTerms.stream().filter(otherTerms::contains).count();
+      Set<Long> otherIds = collectCandidateIds(other);
+      double candidateOverlap = thinIds.stream().filter(otherIds::contains).count();
+      double score = termOverlap * 3.0D + candidateOverlap * 2.0D
+          + Math.min(GROUP_DISPLAY_LIMIT, other.candidates.size()) * 0.1D;
+      if (score > bestScore) {
+        bestScore = score;
+        partnerIndex = i;
+      }
+    }
+    return partnerIndex;
+  }
+
+  private Set<String> collectGroupTerms(QueryGroup group) {
+    Set<String> terms = new LinkedHashSet<>();
+    if (group == null) {
+      return terms;
+    }
+    addNormalizedTerms(terms, group.getTags());
+    addNormalizedTerms(terms, group.getKeywords());
+    return terms;
+  }
+
+  private void addNormalizedTerms(Set<String> target, List<String> terms) {
+    if (terms == null) {
+      return;
+    }
+    for (String term : terms) {
+      String normalized = PlanTextUtils.normalize(term);
+      if (!normalized.isEmpty()) {
+        target.add(normalized);
+      }
+    }
+  }
+
+  private Set<Long> collectCandidateIds(GroupResult result) {
+    Set<Long> ids = new LinkedHashSet<>();
+    for (Candidate candidate : result.candidates) {
+      if (candidate.picture.getId() != null) {
+        ids.add(candidate.picture.getId());
+      }
+    }
+    return ids;
+  }
+
+  private GroupResult mergeGroup(GroupResult primary, GroupResult secondary, SearchIntent intent) {
+    Map<Long, Candidate> mergedById = new LinkedHashMap<>();
+    for (Candidate candidate : primary.candidates) {
+      mergedById.put(candidate.picture.getId(), candidate);
+    }
+    for (Candidate candidate : secondary.candidates) {
+      Long id = candidate.picture.getId();
+      Candidate existing = mergedById.get(id);
+      if (existing == null || candidate.score > existing.score) {
+        mergedById.put(id, candidate);
+      }
+    }
+    List<Candidate> mergedCandidates = new ArrayList<>(mergedById.values());
+    mergedCandidates.sort(PlanExecutor::compareCandidates);
+
+    QueryGroup group = new QueryGroup();
+    group.setId(primary.group.getId() != null ? primary.group.getId() : secondary.group.getId());
+    group.setName(mergedGroupName(intent, primary.group, secondary.group));
+    group.setRationale(mergedGroupRationale(primary.group, secondary.group));
+    group.setKeywords(mergeTerms(primary.group.getKeywords(), secondary.group.getKeywords(), 6));
+    group.setTags(mergeTerms(primary.group.getTags(), secondary.group.getTags(), 8));
+    return new GroupResult(group, mergedCandidates);
+  }
+
+  private String mergedGroupName(SearchIntent intent, QueryGroup primary, QueryGroup secondary) {
+    String theme = intent == null || intent.getCuration() == null
+        ? ""
+        : StrUtil.trim(intent.getCuration().theme());
+    if (StrUtil.isNotBlank(theme) && !PlanTextUtils.isPlaceholder(theme)) {
+      return theme;
+    }
+    String rawQuery = intent == null ? "" : StrUtil.trim(intent.getRawQuery());
+    if (StrUtil.isNotBlank(rawQuery) && rawQuery.length() <= 20) {
+      return rawQuery;
+    }
+    return StrUtil.blankToDefault(primary.getName(),
+        StrUtil.blankToDefault(secondary.getName(), "配图方向"));
+  }
+
+  private String mergedGroupRationale(QueryGroup primary, QueryGroup secondary) {
+    LinkedHashSet<String> parts = new LinkedHashSet<>();
+    if (StrUtil.isNotBlank(primary.getRationale())) {
+      parts.add(primary.getRationale().trim());
+    }
+    if (StrUtil.isNotBlank(secondary.getRationale())) {
+      parts.add(secondary.getRationale().trim());
+    }
+    String joined = String.join("；", parts);
+    if (joined.isEmpty()) {
+      joined = "图库中该方向的素材有限，已将相近方向合并展示";
+    }
+    return PlanTextUtils.truncate("已合并相近方向以保证素材充足：" + joined, 140);
+  }
+
+  private List<String> mergeTerms(List<String> primary, List<String> secondary, int limit) {
+    LinkedHashSet<String> merged = new LinkedHashSet<>();
+    addTermValues(merged, primary);
+    addTermValues(merged, secondary);
+    return PlanTextUtils.cleanTerms(new ArrayList<>(merged), limit);
+  }
+
+  private void addTermValues(Set<String> target, List<String> terms) {
+    if (terms == null) {
+      return;
+    }
+    for (String term : terms) {
+      if (StrUtil.isNotBlank(term)) {
+        target.add(term.trim());
+      }
+    }
   }
 
   private GroupResult retrieveGroup(QueryGroup group, SearchIntent intent, PlanScope scope,
@@ -273,7 +509,6 @@ public class PlanExecutor {
     List<Picture> pictures = loadByIds(candidateIds);
     List<Picture> gatedPictures = new ArrayList<>();
     int conceptFiltered = 0;
-    int anchorFiltered = 0;
     int hardConstraintFiltered = 0;
     for (Picture picture : pictures) {
       if (!PlanScopeSupport.matches(picture, scope)) {
@@ -281,11 +516,6 @@ public class PlanExecutor {
       }
       if (!matchesConcepts(picture, concepts)) {
         conceptFiltered++;
-        continue;
-      }
-      // 图片审美搭配 Skill：分组核心主体必须同时命中（AND），避免「儿童与动物」只拿动物图凑数
-      if (!ImageCurationSkill.matchesAllAnchors(buildMaterial(picture), group.getAnchors())) {
-        anchorFiltered++;
         continue;
       }
       if (!matchesHardConstraints(picture, intent)) {
@@ -323,11 +553,77 @@ public class PlanExecutor {
       candidates.add(scoreCandidate(picture, group, intent, recallScore, coverage));
     }
     candidates.sort(PlanExecutor::compareCandidates);
-    log.info("[方案检索] 方向{} 候选加载={} 要素过滤掉={} 主体锚点={} 过滤掉={} 硬约束过滤掉={} 尾部截断={} 最终候选={} Top候选={}",
-        groupLabel, pictures.size(), conceptFiltered, group.getAnchors(), anchorFiltered,
-        hardConstraintFiltered, tailFiltered, candidates.size(),
-        briefCandidates(candidates, 3));
+    candidates = curateCandidates(intent, group, candidates);
+    log.info("[方案检索] 方向{} 候选加载={} 要素过滤掉={} 硬约束过滤掉={} 尾部截断={} 最终候选={} Top候选={}",
+        groupLabel, pictures.size(), conceptFiltered, hardConstraintFiltered, tailFiltered,
+        candidates.size(), briefCandidates(candidates, 3));
     return new GroupResult(group, candidates);
+  }
+
+  /**
+   * 审美策展 Agent 复评：只评审当前规则得分最高的少量候选，
+   * 主题契合度过低或 keep=false 的图片会被剔除；模型失败时回退原规则排序。
+   */
+  private List<Candidate> curateCandidates(SearchIntent intent, QueryGroup group,
+      List<Candidate> candidates) {
+    if (curationJudgeAgent == null || candidates == null || candidates.isEmpty()) {
+      return candidates;
+    }
+    int limit = Math.min(CURATION_CANDIDATE_LIMIT, candidates.size());
+    List<Candidate> shortlist = new ArrayList<>(candidates.subList(0, limit));
+    List<CurationCandidate> payload = new ArrayList<>();
+    for (Candidate candidate : shortlist) {
+      Picture picture = candidate.picture;
+      String description = StrUtil.blankToDefault(
+          StrUtil.trim(picture.getAiDescription()), StrUtil.trim(picture.getIntroduction()));
+      payload.add(new CurationCandidate(
+          picture.getId(),
+          picture.getName(),
+          description,
+          picture.getTags(),
+          picture.getAiTags(),
+          picture.getAiColors(),
+          picture.getAiTheme(),
+          picture.getAiScene(),
+          picture.getPicColor(),
+          candidate.matchReason));
+    }
+    Map<Long, CurationJudgeAgent.CurationVerdict> verdicts =
+        curationJudgeAgent.judge(intent, group, payload);
+    if (verdicts == null || verdicts.isEmpty()) {
+      return candidates;
+    }
+    List<Candidate> curated = new ArrayList<>();
+    for (Candidate candidate : shortlist) {
+      Long id = candidate.picture.getId();
+      CurationJudgeAgent.CurationVerdict verdict = id == null ? null : verdicts.get(id);
+      // 模型漏评的候选不要直接丢弃：它仍按原规则分参与排序，保证每组能尽量凑齐 4 张
+      if (verdict == null) {
+        curated.add(candidate);
+        continue;
+      }
+      // 以主题契合度作为硬淘汰条件；keep=false 但主题契合度 >=2 的图片只降权不丢弃，
+      // 避免大模型过于保守导致每组只剩 1 张。
+      if (verdict.themeFit() < 2) {
+        continue;
+      }
+      double judgeScore = verdict.themeFit() * 10.0
+          + verdict.aesthetic() * 6.0
+          + verdict.groupFit() * 4.0;
+      if (!verdict.keep()) {
+        judgeScore -= 10.0;
+      }
+      String reason = candidate.matchReason;
+      if (StrUtil.isNotBlank(verdict.reason())) {
+        reason = PlanTextUtils.truncate(reason + "；审美策展：" + verdict.reason(), 120);
+      }
+      curated.add(new Candidate(candidate.picture, candidate.score + judgeScore * 2.0,
+          candidate.recallScore, reason));
+    }
+    curated.sort(PlanExecutor::compareCandidates);
+    log.info("[审美策展] group={} 短名单={} 评审={} 保留={}",
+        group.getName(), shortlist.size(), verdicts.size(), curated.size());
+    return curated;
   }
 
   /**
@@ -916,6 +1212,9 @@ public class PlanExecutor {
   }
 
   private record RankedCandidate(int groupIndex, Candidate candidate) {
+  }
+
+  private record Selection(List<List<Candidate>> selectedLists, int totalSelected) {
   }
 
   private static final class SearchContext {

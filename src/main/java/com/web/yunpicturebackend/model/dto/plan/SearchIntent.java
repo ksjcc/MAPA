@@ -4,6 +4,8 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.web.yunpicturebackend.agent.plan.CurationBrief;
+
 import lombok.Data;
 
 /**
@@ -58,6 +60,12 @@ public class SearchIntent implements Serializable {
    * 软关键词：LLM 补充的、可选的相关具象名词
    */
   private List<String> softKeywords = new ArrayList<>();
+
+  /**
+   * 图片审美搭配 Brief：主题、视觉风格、正向线索与负向漂移示例。
+   * 供审美策展 Agent 判断候选图片是否主题跑偏、是否互相搭配。
+   */
+  private CurationBrief curation = CurationBrief.empty();
 
   /**
    * 检索分组，数量由输入的"具体度"决定：模糊 3~4 组、部分明确 2 组、完全明确 1 组

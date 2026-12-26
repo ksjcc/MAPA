@@ -10,9 +10,11 @@ import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -29,6 +31,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.web.yunpicturebackend.Service.PictureService;
 import com.web.yunpicturebackend.agent.jev.IntentTaxonomy.MoodFamily;
 import com.web.yunpicturebackend.agent.jev.IntentTaxonomy.Specificity;
+import com.web.yunpicturebackend.agent.plan.CurationJudgeAgent;
+import com.web.yunpicturebackend.agent.plan.CurationJudgeAgent.CurationVerdict;
 import com.web.yunpicturebackend.agent.plan.PlanExecutor;
 import com.web.yunpicturebackend.agent.plan.PlanScope;
 import com.web.yunpicturebackend.agent.plan.PlanSources;
@@ -62,6 +66,9 @@ class PlanExecutorTest {
 
   @Mock
   private PictureService pictureService;
+
+  @Mock
+  private CurationJudgeAgent curationJudgeAgent;
 
   private PlanExecutor executor;
 
@@ -180,37 +187,135 @@ class PlanExecutorTest {
   }
 
   @Test
-  @DisplayName("主体组合锚点：只有儿童或只有动物的图片不能进入「儿童与动物共处」分组")
-  void anchorsFilterPartialSubjectMatches() {
-    SearchIntent intent = new SearchIntent();
-    intent.setRawQuery("儿童与动物共处");
-    intent.setIntent("儿童与动物共处");
-    intent.setTask("SEARCH");
-    QueryGroup group = new QueryGroup();
-    group.setId(1);
-    group.setName("儿童与动物共处");
-    group.setKeywords(new java.util.ArrayList<>(List.of("儿童", "动物")));
-    group.setTags(new java.util.ArrayList<>());
-    group.setAnchors(new java.util.ArrayList<>(List.of("儿童", "动物")));
-    intent.setGroups(new java.util.ArrayList<>(List.of(group)));
-
-    Picture childWithDog = picture(401L, "一个孩子蹲在草地上和一只小狗玩耍。", "[\"儿童\",\"动物\"]");
-    Picture dogOnly = picture(402L, "一只黑色的小狗站在草地上。", "[\"动物\"]");
+  @DisplayName("审美策展 Agent 判定跑题的图片会被剔除")
+  void curationJudgeFiltersOffThemePicture() {
+    String query = "帮我设计一个关于小孩童趣展示的图片搭配";
+    SearchIntent intent = buildFallbackIntent(query, "SEARCH");
+    Picture child = picture(501L, "一个孩子抱着泰迪熊开心地笑。", "[\"儿童\",\"玩具\",\"童趣\"]");
+    Picture vase = picture(502L, "蓝白青花瓷花瓶放在桌上。", "[\"室内\",\"红色\",\"木椅\"]");
 
     when(pictureService.searchIds(anyString(), anyInt(), any(PlanScope.class)))
-        .thenReturn(List.of(childWithDog.getId(), dogOnly.getId()));
+        .thenReturn(List.of(child.getId(), vase.getId()));
     when(pictureService.list(any(LambdaQueryWrapper.class))).thenReturn(Collections.emptyList());
-    when(pictureService.listByIds(any())).thenReturn(List.of(childWithDog, dogOnly));
+    when(pictureService.listByIds(any())).thenReturn(List.of(child, vase));
     Page<PictureVO> voPage = new Page<>(1, 2, 2);
-    voPage.setRecords(List.of(toVO(childWithDog), toVO(dogOnly)));
+    voPage.setRecords(List.of(toVO(child), toVO(vase)));
     when(pictureService.getPictureVOPage(any(Page.class), isNull())).thenReturn(voPage);
+    when(curationJudgeAgent.judge(any(), any(), any())).thenReturn(Map.of(
+        child.getId(), new CurationVerdict(5, 4, 4, true, "贴合童趣主题"),
+        vase.getId(), new CurationVerdict(1, 4, 1, false, "青花瓷与童趣主题跑题")));
 
-    List<AssistantPlanGroup> groups = executor.execute(intent, PlanScope.ofSpace(SPACE_ID));
+    PlanExecutor judgedExecutor = new PlanExecutor(pictureService, curationJudgeAgent);
+    List<AssistantPlanGroup> groups = judgedExecutor.execute(intent, PlanScope.ofSpace(SPACE_ID));
     int total = groups.stream().mapToInt(item -> item.getPictures().size()).sum();
 
-    assertEquals(1, groups.size());
-    assertEquals(1, total, "只命中动物的图片应被主体锚点过滤");
-    assertEquals(childWithDog.getId(), groups.get(0).getPictures().get(0).getId());
+    assertEquals(1, total, "被审美策展判定跑题的青花瓷应被剔除");
+    assertEquals(child.getId(), groups.get(0).getPictures().get(0).getId());
+  }
+
+  @Test
+  @DisplayName("配图方案单组候选足够时默认返回最多 4 张")
+  void searchGroupReturnsUpToFourPictures() {
+    SearchIntent intent = buildFallbackIntent("秋天氛围", "SEARCH");
+    List<Picture> pictures = new ArrayList<>();
+    Map<Long, CurationVerdict> verdicts = new java.util.LinkedHashMap<>();
+    for (int i = 0; i < 6; i++) {
+      long id = 601L + i;
+      Picture item = picture(id, "秋天的落叶和暖阳画面" + i, "[\"秋天\",\"落叶\"]");
+      pictures.add(item);
+      verdicts.put(id, new CurationVerdict(4, 4, 4, true, "符合秋天氛围"));
+    }
+    when(pictureService.searchIds(anyString(), anyInt(), any(PlanScope.class)))
+        .thenReturn(pictures.stream().map(Picture::getId).toList());
+    when(pictureService.list(any(LambdaQueryWrapper.class))).thenReturn(Collections.emptyList());
+    when(pictureService.listByIds(any())).thenReturn(pictures);
+    Page<PictureVO> voPage = new Page<>(1, pictures.size(), pictures.size());
+    voPage.setRecords(pictures.stream().map(this::toVO).toList());
+    when(pictureService.getPictureVOPage(any(Page.class), isNull())).thenReturn(voPage);
+    when(curationJudgeAgent.judge(any(), any(), any())).thenReturn(verdicts);
+
+    PlanExecutor judgedExecutor = new PlanExecutor(pictureService, curationJudgeAgent);
+    List<AssistantPlanGroup> groups = judgedExecutor.execute(intent, PlanScope.ofSpace(SPACE_ID));
+    int total = groups.stream().mapToInt(item -> item.getPictures().size()).sum();
+
+    assertEquals(4, total, "单组候选足够时应返回默认的 4 张");
+  }
+
+  @Test
+  @DisplayName("多个方向素材不足 4 张时合并成更宽的分组，并尽量填满 4 张")
+  void thinGroupsAreMergedToFillFourPictures() {
+    SearchIntent intent = buildGroupedIntent("可爱动物",
+        group("宠物狗居家", List.of("狗")),
+        group("动物园幼崽", List.of("大象")),
+        group("野生萌兽", List.of("安第斯熊", "鸽子")));
+    List<Picture> animals = List.of(
+        picture(1001L, "一只白色小狗坐在椅子上。", "[\"狗\",\"宠物\"]"),
+        picture(1002L, "一只棕黑相间的狗趴在花纹地毯上。", "[\"狗\",\"宠物\"]"),
+        picture(1003L, "一只棕白相间的狗躺在沙发上。", "[\"狗\",\"宠物\"]"),
+        picture(1004L, "四头亚洲象站在动物园围栏内。", "[\"大象\",\"动物\"]"),
+        picture(1005L, "一只安第斯熊站在浅水中。", "[\"安第斯熊\",\"野生动物\"]"),
+        picture(1006L, "一只绿色羽毛的鸽子站在香蕉上。", "[\"鸽子\",\"鸟类\"]"));
+    mockPictures(animals);
+
+    List<AssistantPlanGroup> groups = executor.execute(intent, PlanScope.ofSpace(SPACE_ID));
+
+    assertEquals(1, groups.size(), "三个方向都只有 1~3 张支撑素材时，应合并为一个更宽的分组");
+    assertEquals(4, groups.get(0).getPictures().size(), "合并后该分组应尽量展示 4 张");
+    assertEquals("可爱动物", groups.get(0).getName(), "合并后的分组用主题名");
+  }
+
+  @Test
+  @DisplayName("各方向都有 4 张素材时不合并，按方向各展示 4 张")
+  void richGroupsAreNotMerged() {
+    SearchIntent intent = buildGroupedIntent("可爱宠物",
+        group("宠物狗", List.of("狗")),
+        group("野生萌兽", List.of("大象", "安第斯熊", "鸽子", "老虎")));
+    List<Picture> animals = List.of(
+        picture(1101L, "一只白色小狗。", "[\"狗\"]"),
+        picture(1102L, "一只棕色小狗。", "[\"狗\"]"),
+        picture(1103L, "一只黑色小狗。", "[\"狗\"]"),
+        picture(1104L, "一只斑点小狗。", "[\"狗\"]"),
+        picture(1105L, "一头亚洲象。", "[\"大象\"]"),
+        picture(1106L, "一只安第斯熊。", "[\"安第斯熊\"]"),
+        picture(1107L, "一只鸽子。", "[\"鸽子\"]"),
+        picture(1108L, "一只老虎。", "[\"老虎\"]"));
+    mockPictures(animals);
+
+    List<AssistantPlanGroup> groups = executor.execute(intent, PlanScope.ofSpace(SPACE_ID));
+
+    assertEquals(2, groups.size(), "素材充足的方向不应被合并");
+    int total = groups.stream().mapToInt(item -> item.getPictures().size()).sum();
+    assertEquals(8, total, "两个方向各展示 4 张");
+  }
+
+  private void mockPictures(List<Picture> pictures) {
+    when(pictureService.searchIds(anyString(), anyInt(), any(PlanScope.class)))
+        .thenReturn(pictures.stream().map(Picture::getId).toList());
+    when(pictureService.list(any(LambdaQueryWrapper.class))).thenReturn(Collections.emptyList());
+    when(pictureService.listByIds(any())).thenReturn(pictures);
+    Page<PictureVO> voPage = new Page<>(1, pictures.size(), pictures.size());
+    voPage.setRecords(pictures.stream().map(this::toVO).toList());
+    when(pictureService.getPictureVOPage(any(Page.class), isNull())).thenReturn(voPage);
+  }
+
+  private QueryGroup group(String name, List<String> terms) {
+    QueryGroup group = new QueryGroup();
+    group.setId(1);
+    group.setName(name);
+    group.setRationale(name + "方向");
+    group.setKeywords(new ArrayList<>(terms));
+    group.setTags(new ArrayList<>(terms));
+    return group;
+  }
+
+  private SearchIntent buildGroupedIntent(String query, QueryGroup... groups) {
+    SearchIntent intent = new SearchIntent();
+    intent.setRawQuery(query);
+    intent.setIntent(query);
+    intent.setSemanticQuery(query);
+    intent.setTask("SEARCH");
+    intent.setGroups(new ArrayList<>(List.of(groups)));
+    return intent;
   }
 
   private SearchIntent buildFallbackIntent(String query) {
